@@ -1,9 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.4.1
 
-**Run `auto install` again after upgrading.** The first and last fixes below change what is written to your agents'
-settings, and a running daemon must restart (`auto install` does it for you).
+**Update every installation.** Run the installer again (or upgrade the package and run `auto install`), then restart
+your agents: the fixes change the command written to their settings.
 
 Safety fixes for cases where Auto could be skipped, or approve a call without seeing everything it should have:
 
