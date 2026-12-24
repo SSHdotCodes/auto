@@ -24,6 +24,8 @@ Long sessions are [fitted to the context budget](../README.md#long-contexts). Us
 - Inside a subagent (`agent_id` in the hook input), your messages still come from the session transcript: those from before the subagent started and those since, even if you went back to an earlier message in between. The completed calls are the session's, up to the one that started the subagent, followed by the subagent's own, read from `<session>/subagents/agent-<id>.jsonl`. For a subagent started by another subagent, that one's calls are included too. The brief written by the parent agent does not count as your words. If that file cannot be read, the call gets review.
 - Transcripts can reach hundreds of MB. Auto parses only the newest 16 MB in full and scans older lines just for user prompts. On a 519 MB real transcript the hook spends about 0.35 s reading context.
 
+**Project settings.** A project you trust can switch hooks off in its own `.claude/settings.json`; see [security](../SECURITY.md).
+
 **Failures.** The entry sets `onFailure: "block"`, so Claude Code 2.1.295 and later block the call when the hook fails or times out. Run `auto install claude-code` again to add this to an older installation.
 
 **Decisions.**

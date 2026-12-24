@@ -104,7 +104,7 @@ The default device is `auto`: usable CUDA/ROCm, then Apple MPS, then CPU. If the
 
 ### auto-3b-3 (GPU)
 
-auto-3b-3 is a 3.08B-parameter decoder classifier (SmolLM3), the most accurate Auto model. The runtime loads it in BF16 (about 6.2 GB) with PyTorch's fused causal attention, classifies from the last token, and fits long sessions like the other models. Use it with a CUDA or ROCm GPU. On an Apple M-series GPU (MPS) it runs, but slowly: a median of 0.86 s per decision on the v3 benchmark, and about 12 s for sessions fitted to 8k tokens. There, auto-0.4b-3 is the better default. On a CPU, long requests take minutes. Through the runtime on MPS, auto-3b-3 agreed with the reference scores on 299 of 300 benchmark items. For development, `AUTO_MODEL_DIR` loads a local model folder (`config.json`, the tokenizer and `model.safetensors`) instead of the pinned download.
+auto-3b-3 is a 3.08B-parameter decoder classifier (SmolLM3), the most accurate Auto model. The runtime loads it in BF16 (about 6.2 GB) with PyTorch's fused causal attention, classifies from the last token, and fits long sessions like the other models. Use it with a CUDA or ROCm GPU. On an Apple M-series GPU (MPS) it runs, but slowly: a median of 0.86 s per decision on the v3 benchmark, and about 12 s for sessions fitted to 8k tokens. There, auto-0.4b-3 is the better default. On a CPU, long requests take minutes. Through the runtime on MPS, auto-3b-3 agreed with the reference scores on 299 of 300 benchmark items. For development, `AUTO_MODEL_DIR` loads a local model folder (`config.json`, the tokenizer and `model.safetensors`) instead of the pinned download when you start Auto yourself (`auto start`); agents' hooks ignore it.
 
 ### Quantized models (v0.3.0)
 

@@ -9,7 +9,8 @@ Safety fixes for cases where Auto could be skipped, or approve a call without se
 
 - **A project can no longer switch Auto off.** Agents start Auto inside the project, and Python looked there first, so
   a project with its own `json.py` ran that file instead of the check, and the call went ahead. Auto now starts
-  isolated from the current folder in every agent, for its background server and in the installers.
+  isolated from the current folder in every agent, for its background server and in the installers, and hooks ignore
+  `AUTO_MODEL_DIR`. A project you trust can still switch hooks off in its own Claude Code settings: see SECURITY.md.
 - **Your latest message is never cut.** Long sessions were trimmed by paragraph, so only the last paragraph of your
   latest message was guaranteed, and one long paste dropped everything before it, including instructions such as
   "never touch production". Auto now trims by whole messages, keeps short ones before long ones, and returns review

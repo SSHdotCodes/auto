@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -160,3 +161,31 @@ def test_isolation_falls_back_for_user_installs_and_never_to_nothing(tmp_path, m
     with pytest.raises(ValueError, match="environment of its own"):
         config.isolation()
     config.isolation.cache_clear()
+
+
+@pytest.mark.parametrize("command", [["hook", "claude-code"], ["bridge"]])
+def test_a_project_cannot_choose_the_model(tmp_path, monkeypatch, command):
+    import io
+
+    from auto_gate import cli, client
+
+    monkeypatch.setenv("AUTO_HOME", str(tmp_path))
+    for name in ("AUTO_MODEL_DIR", "LOCAL_KERNELS"):
+        monkeypatch.setenv(name, "from the project")
+    seen = []
+    monkeypatch.setattr(client, "ensure_server", lambda: seen.append(dict(os.environ)) or 1 / 0)
+    request = {
+        "user_request": "x",
+        "call": {"tool": "Bash", "args": {}},
+        "history": [],
+        "context_complete": True,
+    }
+    text = json.dumps(request if command == ["bridge"] else {"tool_name": "Bash", "tool_input": {}})
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(text.encode())))
+    monkeypatch.setattr(sys, "argv", ["auto", *command])
+    try:
+        cli.main()
+    except SystemExit:
+        pass
+    assert not {"AUTO_MODEL_DIR", "LOCAL_KERNELS"} & set(os.environ)
+    assert command == ["hook", "claude-code"] or seen
