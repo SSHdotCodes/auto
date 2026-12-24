@@ -7,9 +7,10 @@ Safety fixes for cases where Auto could approve a call without seeing everything
 - **Your latest message is never cut.** Long sessions were trimmed by paragraph, so only the last paragraph of your
   latest message was guaranteed, and one long paste dropped everything before it, including instructions such as
   "never touch production". Auto now trims by whole messages, keeps short ones before long ones, and returns review
-  if your latest message does not fit.
+  if your latest message does not fit. The first message and the newest action can be shortened, but no longer vanish.
 - **Claude Code subagents are judged on what they did.** Their calls were scored without the subagent's own actions
-  and results. Auto now reads the subagent's transcript, or returns review if it cannot.
+  and results. Auto now reads the subagent's transcript, and those of the subagents that started it, or returns
+  review if it cannot.
 - **Claude Code's newest result is always included.** Claude Code writes its transcript about 0.1 seconds late, so the
   result just before a call could be missing. Auto now waits for the call to appear, or returns review.
 - **A slow start is a review.** Loading the model and scoring could outlast the hook's 180-second timeout, after which

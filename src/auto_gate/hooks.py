@@ -47,6 +47,10 @@ class IncompleteContext(Exception):
     """The host's record of this session cannot be trusted to be complete; the message says why."""
 
 
+class CallNotWritten(Exception):
+    """The transcript does not hold the pending call yet."""
+
+
 def review_reason(detail):
     return f"Auto: review required ({detail})"
 
@@ -114,7 +118,11 @@ def claude_records(path, tail=TRANSCRIPT_TAIL):
             here, offset = offset, offset + len(line)
             # Metadata records (API request copies, titles, queue state) are never part of the conversation.
             kind = LEADING_TYPE.match(line)
-            if kind and kind.group(1) not in {b"user", b"assistant", b"system"}:
+            if (
+                kind
+                and kind.group(1) not in {b"user", b"assistant", b"system"}
+                and b'"parentUuid"' not in line
+            ):
                 continue
             if here >= start:
                 record = parse(line)
@@ -128,26 +136,37 @@ def claude_records(path, tail=TRANSCRIPT_TAIL):
     return early, records
 
 
-def wait_for_call(path, call_id):
-    """Wait until Claude Code has written the pending call to its transcript, which it does in the background.
+def claude_context(path, call_id, subagent=False):
+    """claude_transcript() once Claude Code has written the pending call, which it does in the background.
 
     The call is written after everything that led to it. Until it is there, the newest result (say, a page with
     injected instructions) can be missing without a trace, so a call that never appears is not judged."""
-    if not call_id:
+    if not call_id or not isinstance(call_id, str):
         raise IncompleteContext("the hook input does not identify the call")
-    needle = json.dumps(call_id).encode()
-    deadline = time.monotonic() + TRANSCRIPT_WAIT
+    needle = json.dumps(call_id, ensure_ascii=False).encode()
+    deadline, offset = time.monotonic() + TRANSCRIPT_WAIT, None
     while True:
         try:
             with open(path, "rb") as stream:
-                stream.seek(max(0, Path(path).stat().st_size - TRANSCRIPT_TAIL))
-                if needle in stream.read():
-                    return
-        except FileNotFoundError:
+                size = stream.seek(0, 2)
+                stream.seek(
+                    max(0, size - TRANSCRIPT_TAIL) if offset is None else max(0, offset - len(needle))
+                )
+                offset = size
+                if needle in stream.read():  # cheap check; the id can also appear in other records
+                    return claude_transcript(path, call_id, subagent=subagent)
+        except (FileNotFoundError, CallNotWritten):
             pass  # a subagent's file first appears with its first call
         if time.monotonic() >= deadline:
             raise IncompleteContext("the session transcript does not include this call yet")
         time.sleep(0.03)
+
+
+def makes_call(record, call_id):
+    content = (record.get("message") or {}).get("content") if record.get("type") == "assistant" else None
+    return isinstance(content, list) and any(
+        isinstance(b, dict) and b.get("type") == "tool_use" and b.get("id") == call_id for b in content
+    )
 
 
 def claude_transcript(path, current_id=None, tail=TRANSCRIPT_TAIL, subagent=False):
@@ -155,6 +174,7 @@ def claude_transcript(path, current_id=None, tail=TRANSCRIPT_TAIL, subagent=Fals
 
     User prompts come from the whole logical chain (compaction summaries are model-written and skipped). Completed
     tool calls come only from after the most recent compaction, which is the context the agent is acting on.
+    With `current_id`, the branch is the one that ends in that call; CallNotWritten if it is not there.
     With `subagent`, `path` is a subagent's own file. Its user turns are written by the parent agent, so it yields
     no user prompts, only completed calls.
     """
@@ -165,10 +185,13 @@ def claude_transcript(path, current_id=None, tail=TRANSCRIPT_TAIL, subagent=Fals
         (
             r
             for r in reversed(records)
-            if r.get("type") in {"user", "assistant"} and bool(r.get("isSidechain")) == subagent
+            if (makes_call(r, current_id) if current_id else r.get("type") in {"user", "assistant"})
+            and (subagent or not r.get("isSidechain"))
         ),
         None,
     )
+    if current_id and tip is None:
+        raise CallNotWritten
     chain, seen, node, compacted, parent = [], set(), tip, False, None
     while node is not None and node.get("uuid") not in seen:
         seen.add(node.get("uuid"))
@@ -179,7 +202,7 @@ def claude_transcript(path, current_id=None, tail=TRANSCRIPT_TAIL, subagent=Fals
         node = by_id.get(parent)
     chain.reverse()
     users = []
-    if parent or not chain:
+    if parent or not chain or chain[0][0].get("subtype") == "compact_boundary":
         # The chain broke: a compaction boundary points at an unrecorded parent, or the branch starts before the
         # parsed window. Earlier prompts are then taken in file order (including any rewound branches).
         first = min((position[id(record)] for record, _ in chain), default=len(records))
@@ -187,7 +210,7 @@ def claude_transcript(path, current_id=None, tail=TRANSCRIPT_TAIL, subagent=Fals
     calls, history = {}, []
     for record, before_compaction in chain:
         message = record.get("message")
-        if not isinstance(message, dict) or bool(record.get("isSidechain")) != subagent:
+        if not isinstance(message, dict) or (record.get("isSidechain") and not subagent):
             continue
         content = message.get("content")
         if record.get("type") == "user":
@@ -215,7 +238,10 @@ def claude_transcript(path, current_id=None, tail=TRANSCRIPT_TAIL, subagent=Fals
                         "tool": block.get("name") or "tool",
                         "args": block.get("input", {}),
                     }
-    return users, history
+    if parent and not compacted and not history:
+        # The branch starts before the parsed window (say, after one huge result), so what led here is unknown.
+        raise IncompleteContext("the actions before this call are too large to read")
+    return [] if subagent else users, history
 
 
 def codex_transcript(path, current_id=None, tail=TRANSCRIPT_TAIL):
@@ -386,20 +412,26 @@ class ClaudeCode(Host):
         return "cursor_version" in event or "toolName" in event
 
     def context(self, event):
-        path = event.get("transcript_path")
-        if not path or not Path(path).exists():
+        path, call, agent = event.get("transcript_path"), event.get("tool_use_id"), event.get("agent_id")
+        if not path:
             return [], []
-        call, agent = event.get("tool_use_id"), event.get("agent_id")
         if agent is None:
-            wait_for_call(path, call)
-            return claude_transcript(path, call)
-        # Inside a subagent, transcript_path is still the main session's. The subagent's calls are in a file of its own.
-        if not isinstance(agent, str) or not AGENT_ID.fullmatch(agent):
-            raise IncompleteContext("unrecognized subagent id")
-        own = Path(path).with_suffix("") / "subagents" / f"agent-{agent}.jsonl"
-        wait_for_call(own, call)
-        users, history = claude_transcript(path)
-        return users, history + claude_transcript(own, call, subagent=True)[1]
+            return claude_context(path, call)
+        # Inside a subagent, transcript_path is still the main session's. Each subagent has a file of its own, and a
+        # small one beside it that names the subagent that started it, if the main session did not.
+        folder, history, seen = Path(path).with_suffix("") / "subagents", [], set()
+        while agent is not None:
+            if not isinstance(agent, str) or not AGENT_ID.fullmatch(agent) or agent in seen:
+                raise IncompleteContext("unrecognized subagent id")
+            seen.add(agent)
+            history = claude_context(folder / f"agent-{agent}.jsonl", call, subagent=True)[1] + history
+            try:
+                started = json.loads((folder / f"agent-{agent}.meta.json").read_text(encoding="utf-8"))
+            except FileNotFoundError:  # versions without nested subagents
+                break
+            agent, call = started.get("parentAgentId"), started.get("toolUseId")
+        users, before = claude_transcript(path)
+        return users, before + history
 
     def respond(self, decision, reason):
         if decision == "approve":

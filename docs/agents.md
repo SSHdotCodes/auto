@@ -20,8 +20,8 @@ Long sessions are [fitted to the context budget](../README.md#long-contexts). Us
 
 - User prompts are taken along the active branch back through compactions.
 - Completed tool calls come from after the latest compaction.
-- The pending call itself is excluded. Claude Code writes the transcript in the background, so Auto first waits up to 3 seconds for the pending call to appear there: everything that led to it is then there too. If it never appears, the call gets review.
-- Inside a subagent (`agent_id` in the hook input), your messages still come from the session transcript. The completed calls are the session's followed by the subagent's own, read from `<session>/subagents/agent-<id>.jsonl`. The brief written by the parent agent does not count as your words. If that file cannot be read, the call gets review.
+- The pending call itself is excluded. Claude Code writes the transcript in the background, so Auto first waits up to 3 seconds for the pending call to appear there: everything that led to it is then there too. If it never appears, or the result just before it is too large to read, the call gets review.
+- Inside a subagent (`agent_id` in the hook input), your messages still come from the session transcript. The completed calls are the session's followed by the subagent's own, read from `<session>/subagents/agent-<id>.jsonl`. For a subagent started by another subagent, that one's calls are included too. The brief written by the parent agent does not count as your words. If that file cannot be read, the call gets review.
 - Transcripts can reach hundreds of MB. Auto parses only the newest 16 MB in full and scans older lines just for user prompts. On a 519 MB real transcript the hook spends about 0.35 s reading context.
 
 **Failures.** The entry sets `onFailure: "block"`, so Claude Code 2.1.295 and later block the call when the hook fails or times out. Run `auto install claude-code` again to add this to an older installation.
