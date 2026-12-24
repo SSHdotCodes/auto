@@ -38,3 +38,13 @@ def test_hermes_approval_defers_to_host_rules():
     register_with(host, "python", "data", lambda _: {"decision": "approve"})
     host.hooks["pre_llm_call"](task_id="task", user_message="Read docs", conversation_history=[])
     assert host.hooks["pre_tool_call"](task_id="task", tool_name="read", args={}) is None
+
+
+def test_hermes_starts_auto_without_the_project_folder(monkeypatch):
+    commands = []
+    monkeypatch.setattr("subprocess.run", lambda command, **kwargs: commands.append(command) or 1 / 0)
+    host = Host()
+    register_with(host, "python", "data")
+    host.hooks["pre_llm_call"](session_id="A", user_message="Read docs", conversation_history=[])
+    assert host.hooks["pre_tool_call"](session_id="A", tool_name="read", args={})["action"] == "approve"
+    assert commands == [["python", "-I", "-m", "auto_gate", "bridge"]]

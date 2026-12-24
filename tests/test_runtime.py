@@ -128,3 +128,35 @@ def test_failed_download_preserves_current_model(tmp_path, monkeypatch):
     with pytest.raises(OSError, match="offline"):
         execute(SimpleNamespace(command="download", model="auto-200m-2-int4"))
     assert Settings.load().model == "auto-200m-2"
+
+
+def test_the_server_does_not_start_in_the_project(tmp_path, monkeypatch):
+    from auto_gate import client
+
+    started = []
+    states = iter([None, None, {"ready": True}])
+    monkeypatch.setenv("AUTO_HOME", str(tmp_path))
+    monkeypatch.setattr(client, "health", lambda: next(states))
+    monkeypatch.setattr(
+        client.subprocess, "Popen", lambda command, **kwargs: started.append((command, kwargs))
+    )
+    client.ensure_server()
+    (command, kwargs), *_ = started
+    assert command == [sys.executable, "-I", "-m", "auto_gate", "serve"] and kwargs["cwd"] == tmp_path
+
+
+def test_isolation_falls_back_for_user_installs_and_never_to_nothing(tmp_path, monkeypatch):
+    from auto_gate import config
+
+    monkeypatch.setenv("AUTO_HOME", str(tmp_path))
+    works = {"-P"}
+    result = lambda command, **kwargs: subprocess.CompletedProcess(command, command[1] not in works)  # noqa: E731
+    monkeypatch.setattr(config.subprocess, "run", result)
+    config.isolation.cache_clear()
+    if sys.version_info >= (3, 11):
+        assert config.isolation() == ("-P",)
+        config.isolation.cache_clear()
+    works.clear()
+    with pytest.raises(ValueError, match="environment of its own"):
+        config.isolation()
+    config.isolation.cache_clear()

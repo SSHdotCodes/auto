@@ -17,7 +17,7 @@ export function judgeWith(config) {
           decision: "review",
           reason: "Auto unavailable; review required",
         });
-      const child = spawn(config.python, ["-m", "auto_gate", "bridge"], {
+      const child = spawn(config.python, [...(config.flags ?? ["-I"]), "-m", "auto_gate", "bridge"], {
         env: { ...process.env, AUTO_HOME: config.autoHome },
         windowsHide: true,
         stdio: ["pipe", "pipe", "pipe"],

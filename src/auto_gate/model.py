@@ -60,7 +60,7 @@ def download_flash_kernel():
     env["KERNELS_CACHE"] = str(home() / "kernels")
     repo, revision = FLASH.split("@")
     code = "import sys; from kernels import install_kernel; install_kernel(sys.argv[1], revision=sys.argv[2])"
-    subprocess.run([sys.executable, "-c", code, repo, revision], check=True, env=env)
+    subprocess.run([sys.executable, "-c", code, repo, revision], check=True, env=env, cwd=home())
 
 
 def flash_kernel_path():

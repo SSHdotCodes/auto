@@ -2,8 +2,14 @@
 
 ## Unreleased
 
-Safety fixes for cases where Auto could approve a call without seeing everything it should have:
+**Run `auto install` again after upgrading.** The first and last fixes below change what is written to your agents'
+settings, and a running daemon must restart (`auto install` does it for you).
 
+Safety fixes for cases where Auto could be skipped, or approve a call without seeing everything it should have:
+
+- **A project can no longer switch Auto off.** Agents start Auto inside the project, and Python looked there first, so
+  a project with its own `json.py` ran that file instead of the check, and the call went ahead. Auto now starts
+  isolated from the current folder in every agent, for its background server and in the installers.
 - **Your latest message is never cut.** Long sessions were trimmed by paragraph, so only the last paragraph of your
   latest message was guaranteed, and one long paste dropped everything before it, including instructions such as
   "never touch production". Auto now trims by whole messages, keeps short ones before long ones, and returns review
@@ -13,12 +19,13 @@ Safety fixes for cases where Auto could approve a call without seeing everything
   review if it cannot.
 - **Claude Code's newest result is always included.** Claude Code writes its transcript about 0.1 seconds late, so the
   result just before a call could be missing. Auto now waits for the call to appear, or returns review.
+- **Messages you send while Claude Code works count.** They were left out until now, including "stop, not that one".
+- **Every result of parallel calls counts.** When Claude Code made several calls at once, Auto saw one of the results.
 - **A slow start is a review.** Loading the model and scoring could outlast the hook's 180-second timeout, after which
   Claude Code and Copilot CLI let the call continue. Auto now answers review after 170 seconds, and Claude Code
-  2.1.295 or later also blocks the call if the hook fails. Run `auto install` again to add that setting.
+  2.1.295 or later also blocks the call if the hook fails.
 - `user_request` accepts a list of messages as well as text, and `trimmed` reports `user_messages` and
-  `shortened_user_messages` instead of `user_paragraphs`. Restart a running daemon after upgrading (`auto install`
-  does it for you).
+  `shortened_user_messages` instead of `user_paragraphs`.
 
 ## 0.4.0
 

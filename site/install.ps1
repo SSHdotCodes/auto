@@ -17,7 +17,8 @@ try {
     Invoke-WebRequest https://auto.ssh.codes/install.py -OutFile $AutoScript
     $ModelArgs = @()
     if ($Model) { $ModelArgs = @('--model', $Model) }
-    & $AutoPython $AutoScript --agent $Agent --backend $Backend @ModelArgs
+    # -I: nothing else in the temporary folder can be imported.
+    & $AutoPython -I $AutoScript --agent $Agent --backend $Backend @ModelArgs
     if ($LASTEXITCODE -ne 0) { throw 'Auto installation failed. See the message above.' }
 } finally {
     Remove-Item $AutoScript -ErrorAction SilentlyContinue

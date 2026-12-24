@@ -6,7 +6,7 @@ Every integration preserves your other settings and plugins. Before editing an e
 
 ## Command-hook agents
 
-Claude Code, Codex, Gemini CLI, Cursor and GitHub Copilot CLI run a command before each tool call. Auto registers `"<python>" -m auto_gate hook AGENT --event EVENT --home "<data dir>"` with absolute paths, so the hook works from any shell, virtual environment or working directory.
+Claude Code, Codex, Gemini CLI, Cursor and GitHub Copilot CLI run a command before each tool call. Auto registers `"<python>" -I -m auto_gate hook AGENT --event EVENT --home "<data dir>"` with absolute paths, so the hook works from any shell, virtual environment or working directory. `-I` keeps the current folder and `PYTHONPATH` out of Python's import path: agents run hooks inside the project, where a file named `json.py` would otherwise run in place of Auto. If Auto was installed with `pip install --user`, which `-I` ignores, it uses `-P` (Python 3.11), and on older versions `auto install` asks you to give Auto its own environment.
 
 The hook reads the host's JSON event on stdin. It rebuilds the user's own words and the completed actions (call, arguments, result), scores the proposed call through the local daemon, and prints the host's decision format. Approval prints nothing wherever the host allows that, so the host's own permission rules and prompts still apply. A crash, timeout, unreachable daemon, missing user context or invalid response is answered as review, never approval. On POSIX shells, the Claude Code, Codex and Gemini CLI hooks end with `|| exit 2`, so even a missing interpreter blocks the call rather than skipping the hook (Cursor's uses `failClosed`; Copilot denies on any failure exit). The first call after a restart loads the model, so these hooks get a 180-second timeout. Hosts may let a call continue when a hook times out, so Auto answers review by itself after 170 seconds.
 
@@ -18,10 +18,10 @@ Long sessions are [fitted to the context budget](../README.md#long-contexts). Us
 
 **Context.** Context comes from the session transcript (`transcript_path`):
 
-- User prompts are taken along the active branch back through compactions.
-- Completed tool calls come from after the latest compaction.
+- User prompts are taken along the active branch back through compactions, including the messages you send while Claude is working.
+- Completed tool calls come from after the latest compaction, with every result when Claude makes several calls at once.
 - The pending call itself is excluded. Claude Code writes the transcript in the background, so Auto first waits up to 3 seconds for the pending call to appear there: everything that led to it is then there too. If it never appears, or the result just before it is too large to read, the call gets review.
-- Inside a subagent (`agent_id` in the hook input), your messages still come from the session transcript. The completed calls are the session's followed by the subagent's own, read from `<session>/subagents/agent-<id>.jsonl`. For a subagent started by another subagent, that one's calls are included too. The brief written by the parent agent does not count as your words. If that file cannot be read, the call gets review.
+- Inside a subagent (`agent_id` in the hook input), your messages still come from the session transcript: those from before the subagent started and those since, even if you went back to an earlier message in between. The completed calls are the session's, up to the one that started the subagent, followed by the subagent's own, read from `<session>/subagents/agent-<id>.jsonl`. For a subagent started by another subagent, that one's calls are included too. The brief written by the parent agent does not count as your words. If that file cannot be read, the call gets review.
 - Transcripts can reach hundreds of MB. Auto parses only the newest 16 MB in full and scans older lines just for user prompts. On a 519 MB real transcript the hook spends about 0.35 s reading context.
 
 **Failures.** The entry sets `onFailure: "block"`, so Claude Code 2.1.295 and later block the call when the hook fails or times out. Run `auto install claude-code` again to add this to an older installation.

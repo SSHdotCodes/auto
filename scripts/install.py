@@ -137,7 +137,9 @@ def main():
             subprocess.run([uv, "venv", "--python", sys.executable, str(env)], check=True)
         else:
             venv.EnvBuilder(with_pip=True).create(env)
-    pip = [uv, "pip", "install", "--python", str(python)] if uv else [str(python), "-m", "pip", "install"]
+    pip = (
+        [uv, "pip", "install", "--python", str(python)] if uv else [str(python), "-I", "-m", "pip", "install"]
+    )
     version, index = BUILDS[backend]
     print(f"Installing Auto with the {backend} build in {root}", flush=True)
     command = [*pip, "torch==" + version]
@@ -155,7 +157,9 @@ def main():
     constraint = root / "torch-constraint.txt"
     constraint.write_text("torch==" + version + "\n")
     subprocess.run([*pip, "--constraint", str(constraint), args.source], check=True)
-    command = [str(python), "-m", "auto_gate", "install"] + ([] if args.agent == "detect" else [args.agent])
+    command = [str(python), "-I", "-m", "auto_gate", "install"] + (
+        [] if args.agent == "detect" else [args.agent]
+    )
     if args.model:
         command += ["--model", args.model]
     if args.no_start:

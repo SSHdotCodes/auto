@@ -1,5 +1,8 @@
+import functools
 import json
 import os
+import subprocess
+import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -63,6 +66,23 @@ def home() -> Path:
     path = Path(os.environ.get("AUTO_HOME") or user_data_path("auto", "SSHDotCodes"))
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
     return path
+
+
+@functools.cache
+def isolation():
+    """Interpreter options that keep the current folder off Python's import path.
+
+    Agents start Auto inside a project. Without this, `python -m auto_gate` imports a json.py from that project before
+    the real one, so the project could answer in Auto's place. `-I` also ignores packages installed with
+    `pip install --user`; for those, `-P` (Python 3.11) leaves out only the current folder."""
+    for flags in [("-I",), ("-P",)] if sys.version_info >= (3, 11) else [("-I",)]:
+        check = [sys.executable, *flags, "-c", "import auto_gate"]
+        if subprocess.run(check, cwd=home(), capture_output=True).returncode == 0:
+            return flags
+    raise ValueError(
+        "Python cannot find Auto without the current folder or PYTHONPATH, so a project could replace it. "
+        "Install Auto in an environment of its own, then run `auto install` again."
+    )
 
 
 def write_json(path: Path, value):

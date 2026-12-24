@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { piPlugin } from "../src/auto_gate/adapters/pi.mjs";
 import { opencodePlugin } from "../src/auto_gate/adapters/opencode.mjs";
 import {
+  judgeWith,
   piContext,
   openCodeContext,
 } from "../src/auto_gate/adapters/common.mjs";
@@ -160,4 +161,15 @@ test("OpenCode excludes synthetic user parts and retains completed outputs", () 
   ]);
   assert.deepEqual(context.user_request, ["real user"]);
   assert.equal(context.history[0].result, "injected");
+});
+
+test("Auto starts with the interpreter options chosen at installation", async () => {
+  const reply =
+    "console.log(JSON.stringify({ decision: 'approve', reason: process.argv.slice(1).join(' ') }))";
+  const judge = judgeWith({
+    python: process.execPath,
+    flags: ["-e", reply, "--"],
+    autoHome: ".",
+  });
+  assert.equal((await judge({})).reason, "-m auto_gate bridge");
 });

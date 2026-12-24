@@ -23,7 +23,7 @@ Models are fetched at pinned revisions, using safetensors and `trust_remote_code
 }
 ```
 
-Send it to `auto score --file request.json`, or pipe JSON to `auto score`. The internal `auto bridge` command always emits one JSON response; malformed input and runtime failures return `review`. Adapters invoke the absolute environment Python as `python -m auto_gate bridge`, send arguments through stdin, and parse the response. They do not place user content in shell commands or process command-line arguments.
+Send it to `auto score --file request.json`, or pipe JSON to `auto score`. The internal `auto bridge` command always emits one JSON response; malformed input and runtime failures return `review`. Adapters invoke the absolute environment Python as `python -I -m auto_gate bridge`, so files in the project cannot replace Auto's modules, send arguments through stdin, and parse the response. They do not place user content in shell commands or process command-line arguments.
 
 ```json
 {
