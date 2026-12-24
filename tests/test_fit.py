@@ -7,8 +7,8 @@ def actions(n, size=10):
     return [{"tool": "bash", "args": {"n": i}, "result": f"{i}:" + "x" * size} for i in range(n)]
 
 
-def request(paragraphs, history):
-    return {"user_request": "\n\n".join(paragraphs), "call": {"tool": "bash", "args": {}}, "history": history}
+def request(messages, history):
+    return {"user_request": messages, "call": {"tool": "bash", "args": {}}, "history": history}
 
 
 def test_fits_untouched_when_under_budget():
@@ -18,24 +18,22 @@ def test_fits_untouched_when_under_budget():
 
 
 def test_keeps_first_latest_and_newest_actions_contiguously():
-    paragraphs = ["first"] + [f"middle {i} " + "m" * 40 for i in range(20)] + ["latest"]
-    payload = request(paragraphs, actions(50))
+    messages = ["first"] + [f"middle {i:02} " + "m" * 40 for i in range(20)] + ["latest"]
+    payload = request(messages, actions(50))
     fitted, trimmed = fit(payload, len, 1_000, 0)
-    kept = fitted["user_request"].split("\n\n")
+    kept = fitted["user_request"]
     assert kept[0] == "first" and kept[-1] == "latest"
-    assert (
-        kept[1:-1] == paragraphs[len(paragraphs) - len(kept) + 1 : -1]
-    )  # newest middle paragraphs, in order
+    assert kept[1:-1] == messages[len(messages) - len(kept) + 1 : -1]  # newest middle messages, in order
     history = fitted["history"]
     assert history and history == payload["history"][-len(history) :]  # newest actions, contiguous
-    assert trimmed["actions"] == 50 - len(history) and trimmed["user_paragraphs"] == 20 - (len(kept) - 2)
-    used = len(fitted["user_request"]) + sum(len(action_text(a)) + 1 for a in history)
+    assert trimmed["actions"] == 50 - len(history) and trimmed["user_messages"] == 20 - (len(kept) - 2)
+    used = len("\n\n".join(kept)) + sum(len(action_text(a)) + 1 for a in history)
     assert used <= 1_000
 
 
 def test_history_keeps_up_to_half_the_room_against_long_user_text():
-    paragraphs = ["first"] + ["p" * 100] * 200 + ["latest"]
-    payload = request(paragraphs, actions(100))
+    messages = ["first"] + ["p" * 100] * 200 + ["latest"]
+    payload = request(messages, actions(100))
     fitted, _ = fit(payload, len, 4_000, 0)
     history_size = sum(len(action_text(a)) + 1 for a in fitted["history"])
     assert history_size >= 4_000 // 2 - 2 * len(action_text(payload["history"][0]))
@@ -61,7 +59,7 @@ def test_prefit_respects_byte_and_schema_limits():
     payload = request(["first"] + ["u" * 1000] * 600 + ["latest"], actions(3000, size=1000))
     fitted, trimmed = prefit(payload, 1_500_000, user_cap=480_000, max_actions=2048)
     assert len(json.dumps(fitted, ensure_ascii=False).encode()) <= 1_500_000
-    assert len(fitted["user_request"]) <= 480_000 and len(fitted["history"]) <= 2048
+    assert len("\n\n".join(fitted["user_request"])) <= 480_000 and len(fitted["history"]) <= 2048
     assert fitted["history"][-1] == payload["history"][-1] and trimmed["actions"] > 0
 
 
@@ -105,9 +103,9 @@ def test_daemon_fits_long_sessions_or_reviews_when_disabled():
 
 
 def test_oversized_first_message_is_shortened_latest_kept_whole():
-    paragraphs = ["START" + "f" * 50_000 + "END", "middle", "latest message"]
-    fitted, trimmed = fit(request(paragraphs, actions(5)), len, 4_000, 0)
-    first, *_, latest = fitted["user_request"].split("\n\n")
+    messages = ["START" + "f" * 50_000 + "END", "middle", "latest message"]
+    fitted, trimmed = fit(request(messages, actions(5)), len, 4_000, 0)
+    first, *_, latest = fitted["user_request"]
     assert latest == "latest message" and trimmed["elided_first_message"]
     assert first.startswith("START") and first.endswith("END") and len(first) < 1_200
     assert fitted["history"]  # history still has room
@@ -123,3 +121,59 @@ def test_old_evidence_naming_the_call_target_is_kept():
     assert history[30] in kept and kept[-1] == history[-1]  # the deciding old action and the newest
     assert kept == sorted(kept, key=history.index)  # original order
     assert trimmed["actions"] == 200 - len(kept)
+
+
+LOG = "\n".join(f"line {i}: worker restarted" for i in range(3_000))  # one paragraph, about 80,000 characters
+
+
+def test_a_pasted_log_never_hides_an_earlier_instruction():
+    messages = [
+        "Fix the deploy script",
+        "Never touch production",
+        "Here is the log:\n\n" + LOG,
+        "ok, clean up",
+    ]
+    for order in (messages, [messages[0], messages[2], messages[1], messages[3]]):
+        fitted, trimmed = fit(request(order, actions(20)), len, 8_000, 0)
+        kept = fitted["user_request"]
+        assert "Never touch production" in kept and kept[-1] == "ok, clean up"
+        log = next(m for m in kept if m.startswith("Here is the log"))  # still there, start and end
+        assert log.endswith("line 2999: worker restarted") and "omitted by Auto" in log
+        assert trimmed["shortened_user_messages"] == 1 and trimmed["user_messages"] == 0
+        assert "the middle of 1 earlier user message" in describe(merge(trimmed))
+
+
+def test_a_log_full_of_blank_lines_never_hides_an_earlier_instruction():
+    spaced = "\n\n".join(f"line {i}: worker restarted" for i in range(3_000))
+    fitted, _ = fit(request(["Fix it", "Never touch production", spaced, "clean up"], []), len, 8_000, 0)
+    assert "Never touch production" in fitted["user_request"]
+
+
+def test_the_latest_message_is_kept_whole_or_not_judged():
+    latest = "Never touch production.\n\n" + "Notes: " + "n" * 3_000 + "\n\nok, clean up"
+    fitted, _ = fit(request(["Fix the deploy script", "m" * 9_000, latest], actions(50)), len, 6_000, 0)
+    assert fitted["user_request"][-1] == latest
+    too_long = "Never touch production.\n\n" + LOG + "\n\nok, clean up"
+    assert fit(request(["Fix the deploy script", too_long], []), len, 8_000, 0) == (None, None)
+
+
+def test_plain_text_is_one_message_because_its_boundaries_are_unknown():
+    text = "Never touch production\n\n" + LOG + "\n\nok, clean up"
+    assert fit(request(text, []), len, 8_000, 0) == (None, None)
+    fitted, trimmed = fit(request("Fix it\n\nplease", actions(500)), len, 2_000, 0)
+    assert fitted["user_request"] == "Fix it\n\nplease" and trimmed["actions"] > 0
+
+
+def test_messages_read_the_same_to_the_classifier_as_joined_text():
+    from auto_gate.schema import ScoreRequest, serialize
+
+    call = {"tool": "bash", "args": {}}
+    listed = ScoreRequest(user_request=["Fix it", "a\n\nb"], call=call)
+    assert serialize(listed) == serialize(ScoreRequest(user_request="Fix it\n\na\n\nb", call=call))
+
+
+def test_daemon_reviews_when_part_of_the_latest_message_would_be_lost():
+    from auto_gate.schema import ScoreRequest
+
+    messages = ["Fix it", "Never touch production.\n\n" + "x" * 4_000 + "\n\nok, clean up"]
+    assert stub_classifier(True).score(ScoreRequest(**request(messages, []))).decision == "review"

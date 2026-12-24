@@ -35,7 +35,7 @@ def transcript(history, user_message):
             actions.append({**call, "result": content_text(message.get("content"))})
     if user_message and (not users or users[-1] != user_message):
         users.append(user_message)
-    return {"user_request": "\n\n".join(users), "history": actions, "context_complete": bool(users)}
+    return {"user_request": users, "history": actions, "context_complete": bool(users)}
 
 
 def register_with(ctx, python, auto_home, judge=None):

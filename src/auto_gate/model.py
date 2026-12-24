@@ -1,3 +1,4 @@
+import functools
 import gc
 import json
 import os
@@ -243,7 +244,7 @@ class Classifier:
     def score(self, request: ScoreRequest) -> Decision:
         import torch
 
-        if not request.context_complete or not request.user_request.strip():
+        if not request.context_complete or not request.user_text.strip():
             return Decision(decision="review", reason="User context is incomplete; host review required")
         ids = self.tokenizer(serialize(request), return_tensors="pt", truncation=False)["input_ids"]
         count, trimmed = ids.shape[-1], None
@@ -306,6 +307,7 @@ class Classifier:
     def _fit(self, request):
         """Exact token pass of fit.py's policy. Returns (request, trimmed, ids) or (None, None, None)."""
 
+        @functools.cache  # each retry below measures mostly the same text
         def tokens(value):
             return len(self.tokenizer(value, add_special_tokens=False)["input_ids"])
 

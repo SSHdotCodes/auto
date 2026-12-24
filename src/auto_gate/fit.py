@@ -1,10 +1,10 @@
 """Fit a long session into the classifier's context instead of refusing it (`auto configure --fit-context`).
 
-Priority, highest first: the proposed call; the first and the latest user paragraphs; the newest completed actions
-(guaranteed up to half of the remaining room); the other user paragraphs, newest first; older actions that share rare
-identifiers with the call (branch names, paths, hosts, ids); then more of the newest actions. Everything kept stays
-in its original order.
-If the call plus the first and latest user paragraphs cannot fit, nothing is trimmed and the caller returns review.
+Priority, highest first: the proposed call; the latest user message, always whole; the first user message; the newest
+completed actions (guaranteed up to half of the remaining room); the other user messages, short ones whole before the
+start and end of long ones; older actions that share rare identifiers with the call (branch names, paths, hosts, ids);
+then more of the newest actions. Everything kept stays in its original order.
+If the call plus the latest user message cannot fit, nothing is trimmed and the caller returns review.
 
 The same policy runs twice: by characters in the client, so huge sessions stay under the local request-size limit,
 and by exact tokens in the daemon. Standard library only.
@@ -14,7 +14,7 @@ import json
 import math
 import re
 
-SEPARATOR = "\n\n"  # adapters join user messages with a blank line; paragraphs are the trimming unit
+SEPARATOR = "\n\n"  # the classifier reads user messages joined with a blank line
 ELISION = "\n[... {} characters omitted by Auto to fit its context budget ...]\n"
 
 
@@ -109,14 +109,61 @@ def select_history(actions, action_cost, room, max_actions, call, cost):
     return [elide(last, keep_chars)], True
 
 
+def user_messages(payload):
+    """The user's messages, oldest first. Plain text is one message: where one ended and the next began is unknown,
+    so none of it can be dropped safely."""
+    value = payload["user_request"]
+    return [m for m in value if m.strip()] or [""] if isinstance(value, list) else [value]
+
+
+def select_messages(messages, cost, room, max_chars):
+    """Earlier user messages that fit `room`, in their original order, and how many of them were shortened.
+
+    Messages up to a fair share of the room are kept whole, newest first. Longer ones (say, a pasted log) then keep
+    their start and end in what is left, so they cannot crowd out a short instruction such as "never touch prod"."""
+    separator = cost(SEPARATOR)
+    sizes = [cost(m) + separator for m in messages]
+    share, left = room, room
+    for i, size in enumerate(sorted(sizes)):
+        share = left // (len(sizes) - i)
+        if size > share:
+            break
+        left -= size
+    else:
+        share = room
+    share = max(share, room // 8)
+    chosen, shortened, used, chars = {}, 0, 0, 0
+    for i in sorted(reversed(range(len(messages))), key=lambda i: sizes[i] > share):
+        message, size = messages[i], sizes[i]
+        free_chars = max_chars - chars - len(SEPARATOR)
+        if size > share or len(message) > free_chars:
+            allowed = min(share, room - used)
+            keep = min(int(len(message) * allowed / size), free_chars) - len(ELISION) - 16
+            while (
+                keep > 0 and size > allowed
+            ):  # text is not evenly dense, so measure what the cut really costs
+                message = shorten(messages[i], keep)
+                size = cost(message) + separator
+                keep //= 2
+            if message is messages[i]:
+                continue
+        if used + size > room or len(message) > free_chars:
+            continue
+        chosen[i] = message
+        shortened += message is not messages[i]
+        used += size
+        chars += len(message) + len(SEPARATOR)
+    return [chosen[i] for i in sorted(chosen)], shortened, used
+
+
 def fit(payload, cost, budget, base, user_cap=None, max_actions=None):
     """Return (payload, trimmed) where trimmed counts what was left out, or (None, None) if it cannot fit.
 
     `cost(str)` measures a piece of text, `base` is the cost of everything except user text and history (the call and
     section headers), `budget` the total allowed. `user_cap`/`max_actions` bound the result for schema limits.
     """
-    paragraphs = payload["user_request"].split(SEPARATOR)
-    latest, first, middle = paragraphs[-1], paragraphs[:-1][:1], paragraphs[1:-1]
+    messages = user_messages(payload)
+    latest, first, middle = messages[-1], messages[:-1][:1], messages[1:-1]
     actions = list(payload.get("history") or [])
     sep, newline = cost(SEPARATOR), cost("\n")
     room, user_chars = budget - base - cost(latest), len(latest)
@@ -146,25 +193,21 @@ def fit(payload, cost, budget, base, user_cap=None, max_actions=None):
         if reserved + action_cost(i) > room // 2:
             break
         reserved += action_cost(i)
-    user_room = room - reserved
-    kept_middle, used = [], 0
-    for paragraph in reversed(middle):
-        size = cost(paragraph) + sep
-        user_chars += len(paragraph) + len(SEPARATOR)
-        if used + size > user_room or (user_cap is not None and user_chars > user_cap):
-            break
-        kept_middle.insert(0, paragraph)
-        used += size
+    max_chars = math.inf if user_cap is None else user_cap - user_chars
+    kept_middle, cut, used = select_messages(middle, cost, room - reserved, max_chars)
     history_room = room - used
     kept, elided = select_history(actions, action_cost, history_room, max_actions, payload.get("call"), cost)
     fitted = {
         **payload,
-        "user_request": SEPARATOR.join([*first, *kept_middle, latest]),
+        "user_request": [*first, *kept_middle, latest]
+        if isinstance(payload["user_request"], list)
+        else latest,
         "history": kept,
     }
     trimmed = {
         "actions": len(actions) - len(kept),
-        "user_paragraphs": len(middle) - len(kept_middle),
+        "user_messages": len(middle) - len(kept_middle),
+        "shortened_user_messages": cut,
         "elided_result": elided,
         "elided_first_message": shortened,
     }
@@ -181,7 +224,7 @@ def prefit(payload, limit, user_cap, max_actions):
         history = payload.get("history") or []
         if (
             size(payload) <= limit
-            and len(payload["user_request"]) <= user_cap
+            and len(SEPARATOR.join(user_messages(payload))) <= user_cap
             and len(history) <= max_actions
         ):
             return payload, None
@@ -201,7 +244,13 @@ def prefit(payload, limit, user_cap, max_actions):
 
 def merge(*parts):
     """Combine trimmed counts from the client and daemon passes; None when nothing was trimmed."""
-    total = {"actions": 0, "user_paragraphs": 0, "elided_result": False, "elided_first_message": False}
+    total = {
+        "actions": 0,
+        "user_messages": 0,
+        "shortened_user_messages": 0,
+        "elided_result": False,
+        "elided_first_message": False,
+    }
     for part in parts:
         for key, value in (part or {}).items():
             total[key] = (total[key] or value) if isinstance(value, bool) else total[key] + value
@@ -214,8 +263,10 @@ def describe(trimmed):
     parts = []
     if trimmed.get("actions"):
         parts.append(f"{trimmed['actions']} older actions")
-    if trimmed.get("user_paragraphs"):
-        parts.append(f"{trimmed['user_paragraphs']} earlier user paragraphs")
+    if trimmed.get("user_messages"):
+        parts.append(f"{trimmed['user_messages']} earlier user messages")
+    if cut := trimmed.get("shortened_user_messages"):
+        parts.append(f"the middle of {cut} earlier user message{'s' if cut > 1 else ''}")
     if trimmed.get("elided_first_message"):
         parts.append("the middle of the first user message")
     if trimmed.get("elided_result"):

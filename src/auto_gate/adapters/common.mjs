@@ -84,7 +84,7 @@ export function piContext(entries) {
     }
   }
   return {
-    user_request: users.join("\n\n"),
+    user_request: users,
     history,
     context_complete: users.length > 0,
   };
@@ -112,7 +112,7 @@ export function openCodeContext(messages) {
     }
   }
   return {
-    user_request: users.join("\n\n"),
+    user_request: users,
     history,
     context_complete: users.length > 0,
   };

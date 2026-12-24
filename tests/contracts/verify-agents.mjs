@@ -77,7 +77,7 @@ try {
     /blocked by contract test/,
   );
   assert.match(requested, /\/session\/session-contract\/message$/);
-  assert.equal(received.user_request, "Read README");
+  assert.deepEqual(received.user_request, ["Read README"]);
   assert.equal(received.call.args.command, "rm -rf /");
   console.log(
     "Pi 0.85.1 real extension loader and OpenCode 1.18.30 real SDK contracts passed.",

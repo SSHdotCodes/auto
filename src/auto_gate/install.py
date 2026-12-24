@@ -153,9 +153,11 @@ def configure_hooks(agent, root, enable=True):
         return hook_command(agent, event, block)
 
     if agent in {"claude-code", "codex"}:
-        # Codex reads the same hooks.json shape as Claude Code's settings. Timeouts are seconds.
+        # Codex reads the same hooks.json shape as Claude Code's settings. Timeouts are seconds. A hook that fails or
+        # times out would otherwise let the call continue (Claude Code 2.1.295 and later; older versions ignore this).
+        extra = {"onFailure": "block"} if agent == "claude-code" else {}
         path = root / ("settings.json" if agent == "claude-code" else "hooks.json")
-        entry = nested(cmd("PreToolUse", block=True), 180) if enable else None
+        entry = nested(cmd("PreToolUse", block=True), 180, **extra) if enable else None
         edit_json(path, lambda c: set_nested_hook(c, "PreToolUse", entry))
         return [path]
     if agent == "gemini":

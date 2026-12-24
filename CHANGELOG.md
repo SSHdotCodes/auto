@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+Safety fixes for cases where Auto could approve a call without seeing everything it should have:
+
+- **Your latest message is never cut.** Long sessions were trimmed by paragraph, so only the last paragraph of your
+  latest message was guaranteed, and one long paste dropped everything before it, including instructions such as
+  "never touch production". Auto now trims by whole messages, keeps short ones before long ones, and returns review
+  if your latest message does not fit.
+- **Claude Code subagents are judged on what they did.** Their calls were scored without the subagent's own actions
+  and results. Auto now reads the subagent's transcript, or returns review if it cannot.
+- **Claude Code's newest result is always included.** Claude Code writes its transcript about 0.1 seconds late, so the
+  result just before a call could be missing. Auto now waits for the call to appear, or returns review.
+- **A slow start is a review.** Loading the model and scoring could outlast the hook's 180-second timeout, after which
+  Claude Code and Copilot CLI let the call continue. Auto now answers review after 170 seconds, and Claude Code
+  2.1.295 or later also blocks the call if the hook fails. Run `auto install` again to add that setting.
+- `user_request` accepts a list of messages as well as text, and `trimmed` reports `user_messages` and
+  `shortened_user_messages` instead of `user_paragraphs`. Restart a running daemon after upgrading (`auto install`
+  does it for you).
+
 ## 0.4.0
 
 - **More agents, one command.** `auto install` with no name connects every supported agent found on the computer,
