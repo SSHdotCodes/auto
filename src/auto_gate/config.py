@@ -74,8 +74,8 @@ def isolation():
 
     Agents start Auto inside a project. Without this, `python -m auto_gate` imports a json.py from that project before
     the real one, so the project could answer in Auto's place. `-I` also ignores packages installed with
-    `pip install --user`; for those, `-P` (Python 3.11) leaves out only the current folder."""
-    for flags in [("-I",), ("-P",)] if sys.version_info >= (3, 11) else [("-I",)]:
+    `pip install --user`; for those, `-E -P` (Python 3.11) leaves out only the current folder and PYTHONPATH."""
+    for flags in [("-I",), ("-E", "-P")] if sys.version_info >= (3, 11) else [("-I",)]:
         check = [sys.executable, *flags, "-c", "import auto_gate"]
         if subprocess.run(check, cwd=home(), capture_output=True).returncode == 0:
             return flags

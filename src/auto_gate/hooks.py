@@ -92,10 +92,18 @@ def claude_user_prompt(record):
     queued = record.get("attachment")
     if record.get("type") == "attachment" and isinstance(queued, dict):
         # A message sent while the agent was working. Notices from tasks and other agents use the same record.
-        human = (queued.get("origin") or {}).get("kind") in {None, "human"}
-        if queued.get("type") != "queued_command" or queued.get("commandMode") != "prompt" or not human:
+        origin = queued.get("origin") or {}
+        if (
+            queued.get("type") != "queued_command"
+            or queued.get("commandMode") != "prompt"
+            or not isinstance(origin, dict)
+            or origin.get("kind") not in {None, "human"}
+            or queued.get("isMeta")
+            or record.get("isMeta")
+            or record.get("isSidechain")
+        ):
             return ""
-        return "" if queued.get("isMeta") or record.get("isSidechain") else user_text(queued.get("prompt"))
+        return user_text(queued.get("prompt"))
     message = record.get("message")
     if (
         record.get("type") != "user"
@@ -113,12 +121,14 @@ def claude_user_prompt(record):
     return user_text(content)
 
 
-def claude_context(path, call_id, subagent=False):
+def claude_context(path, call_id, subagent=False, started=False):
     """claude_transcript() once Claude Code has written the pending call, which it does in the background.
 
     The call is written after everything that led to it. Until it is there, the newest result (say, a page with
     injected instructions) can be missing without a trace, so a call that never appears is not judged."""
-    return claude_transcript(path, call_id, wait_for_call(path, call_id, subagent), subagent=subagent)
+    return claude_transcript(
+        path, call_id, wait_for_call(path, call_id, subagent, started), subagent=subagent
+    )
 
 
 def wait_for_call(path, call_id, subagent=False, started=False):
@@ -136,14 +146,14 @@ def wait_for_call(path, call_id, subagent=False, started=False):
                     offset = size - TRANSCRIPT_TAIL
                     stream.seek(offset)
                     offset += len(stream.readline())  # the end of a longer line
-                    found, offset = find_call(stream, offset, needle, call_id, subagent)
+                    found, offset = find_call(stream, offset, needle, call_id, subagent, started)
                     if not found and started:
                         stream.seek(0)
-                        found, _ = find_call(stream, 0, needle, call_id, subagent)
+                        found, _ = find_call(stream, 0, needle, call_id, subagent, started)
                 else:
                     offset = 0 if offset is None or size < offset else offset
                     stream.seek(offset)
-                    found, offset = find_call(stream, offset, needle, call_id, subagent)
+                    found, offset = find_call(stream, offset, needle, call_id, subagent, started)
                 if found:
                     return found
         except FileNotFoundError:
@@ -153,17 +163,23 @@ def wait_for_call(path, call_id, subagent=False, started=False):
         time.sleep(0.03)
 
 
-def find_call(stream, offset, needle, call_id, subagent):
-    """(offset after the record that makes the call or None, where to go on looking: a last line can be half written)."""
+def find_call(stream, offset, needle, call_id, subagent, started):
+    """(offset after the record that makes the call or None, where to go on looking: a last line can be half written).
+
+    Some providers use an id again, so it is the last call with it, and a pending call has no result yet."""
+    found = None
     for line in stream:
-        # The id is also in results, progress records and copies of requests.
-        if needle in line and (record := parse(line)) and makes_call(record, call_id):
-            if subagent or not record.get("isSidechain"):
-                return offset + len(line), offset
+        # The id is also in progress records and copies of requests, so parse only what can be a call or a result.
+        record = parse(line) if needle in line and b'"tool_' in line else None
+        if record and (subagent or not record.get("isSidechain")):
+            if makes_call(record, call_id):
+                found = offset + len(line)
+            elif not started and any(b.get("tool_use_id") == call_id for b in content_blocks(record)):
+                found = None
         if not line.endswith(b"\n"):
             break
         offset += len(line)
-    return None, offset
+    return found, offset
 
 
 def content_blocks(record):
@@ -236,11 +252,7 @@ class ClaudeTranscript:
             (
                 r
                 for r in reversed(self.records)
-                if (
-                    makes_call(r, call_id)
-                    if call_id
-                    else r.get("type") in {"user", "assistant", "attachment"}
-                )
+                if (makes_call(r, call_id) if call_id else r.get("type") in {"user", "assistant"})
                 and (subagent or not r.get("isSidechain"))
             ),
             None,
@@ -256,6 +268,11 @@ class ClaudeTranscript:
             parent = node.get("parentUuid") or node.get("logicalParentUuid")
             node = self.by_id.get(parent)
         chain.reverse()
+        if chain and not call_id:  # and what the user sent since, which the agent has not answered yet
+            last = self.position[id(chain[-1][0])]
+            chain += [
+                (r, False) for r in self.records if self.position[id(r)] > last and claude_user_prompt(r)
+            ]
         return Branch(chain, parent)
 
     def prompts(self, *branches):
@@ -281,18 +298,19 @@ class ClaudeTranscript:
         """Completed calls on the branch, only from after the last compaction: the context the agent is acting on.
         Without `compactions`, all of them."""
         calls, history = {}, []
+        pending = branch.chain[-1][0] if current_id and branch.chain else None
         for record, before_compaction in self.with_parallel_calls(branch.chain):
             if before_compaction and compactions:
                 continue
             for block in content_blocks(record):
                 if record.get("type") == "assistant" and block.get("type") == "tool_use":
-                    if block.get("id") != current_id:
+                    if record is not pending or block.get("id") != current_id:
                         calls[block.get("id")] = {
                             "tool": block.get("name") or "tool",
                             "args": block.get("input", {}),
                         }
                 elif record.get("type") == "user" and block.get("type") == "tool_result":
-                    if call := calls.pop(block.get("tool_use_id"), None):
+                    if call := calls.get(block.get("tool_use_id")):
                         result = blocks_text(block.get("content"))
                         history.append(
                             {**call, "result": ("[error] " if block.get("is_error") else "") + result}
@@ -308,7 +326,16 @@ class ClaudeTranscript:
         One reply can make several calls. Each result links to its own call, and the next reply to only one of them,
         so the others are on side branches, although the agent has read them too."""
         linked = {id(record) for record, _ in chain}
-        others = [r for r in self.records if id(r) not in linked and isinstance(r.get("message"), dict)]
+        side = bool(
+            chain and chain[-1][0].get("isSidechain")
+        )  # older versions keep subagents in the same file
+        others = [
+            r
+            for r in self.records
+            if id(r) not in linked
+            and isinstance(r.get("message"), dict)
+            and bool(r.get("isSidechain")) == side
+        ]
         replies = {
             r["message"].get("id"): before
             for r, before in chain
@@ -325,7 +352,7 @@ class ClaudeTranscript:
             for r, before in [*chain, *added]
             if r.get("type") == "assistant"
             for block in content_blocks(r)
-            if block.get("type") == "tool_use"
+            if block.get("type") == "tool_use" and block.get("id")
         }
         for record in others:
             if record.get("type") == "user":
@@ -515,14 +542,18 @@ class ClaudeCode(Host):
         while agent is not None:
             if not isinstance(agent, str) or not AGENT_ID.fullmatch(agent) or agent in seen:
                 raise IncompleteContext("unrecognized subagent id")
+            file, started = (
+                folder / f"agent-{agent}.jsonl",
+                bool(seen),
+            )  # only the innermost one's call is pending
+            history = claude_context(file, call, subagent=True, started=started)[1] + history
             seen.add(agent)
-            history = claude_context(folder / f"agent-{agent}.jsonl", call, subagent=True)[1] + history
             try:
-                started = json.loads((folder / f"agent-{agent}.meta.json").read_text(encoding="utf-8"))
+                meta = json.loads((folder / f"agent-{agent}.meta.json").read_text(encoding="utf-8"))
             except FileNotFoundError:  # versions without nested subagents
                 call = None
                 break
-            agent, call = started.get("parentAgentId"), started.get("toolUseId")
+            agent, call = meta.get("parentAgentId"), meta.get("toolUseId")
         # The main session goes on while a subagent runs, and can go back to an earlier message: its actions count up to
         # the call that started the subagent, the user's messages both up to then and up to now.
         if call is None:  # it is unknown when the subagent started

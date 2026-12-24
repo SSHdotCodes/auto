@@ -149,12 +149,12 @@ def test_isolation_falls_back_for_user_installs_and_never_to_nothing(tmp_path, m
     from auto_gate import config
 
     monkeypatch.setenv("AUTO_HOME", str(tmp_path))
-    works = {"-P"}
+    works = {"-E"}
     result = lambda command, **kwargs: subprocess.CompletedProcess(command, command[1] not in works)  # noqa: E731
     monkeypatch.setattr(config.subprocess, "run", result)
     config.isolation.cache_clear()
     if sys.version_info >= (3, 11):
-        assert config.isolation() == ("-P",)
+        assert config.isolation() == ("-E", "-P")
         config.isolation.cache_clear()
     works.clear()
     with pytest.raises(ValueError, match="environment of its own"):

@@ -5,7 +5,7 @@ import os
 import threading
 from pathlib import Path
 
-from .config import FLASH, MODELS, Settings, home
+from .config import FLASH, MODELS, Settings, home, isolation
 from .fit import describe, fit
 from .schema import Decision, ScoreRequest, serialize
 
@@ -60,7 +60,9 @@ def download_flash_kernel():
     env["KERNELS_CACHE"] = str(home() / "kernels")
     repo, revision = FLASH.split("@")
     code = "import sys; from kernels import install_kernel; install_kernel(sys.argv[1], revision=sys.argv[2])"
-    subprocess.run([sys.executable, "-c", code, repo, revision], check=True, env=env, cwd=home())
+    subprocess.run(
+        [sys.executable, *isolation(), "-c", code, repo, revision], check=True, env=env, cwd=home()
+    )
 
 
 def flash_kernel_path():
