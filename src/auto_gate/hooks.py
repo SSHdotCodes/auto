@@ -118,12 +118,9 @@ def claude_records(path, tail=TRANSCRIPT_TAIL):
             here, offset = offset, offset + len(line)
             # Metadata records (API request copies, titles, queue state) are never part of the conversation.
             kind = LEADING_TYPE.match(line)
-            if (
-                kind
-                and kind.group(1) not in {b"user", b"assistant", b"system"}
-                and b'"parentUuid"' not in line
-            ):
-                continue
+            if kind and kind.group(1) not in {b"user", b"assistant", b"system"}:
+                if here < start or b'"uuid"' not in line:  # but some link two parts of the conversation
+                    continue
             if here >= start:
                 record = parse(line)
                 if record is not None:
@@ -144,17 +141,21 @@ def claude_context(path, call_id, subagent=False):
     if not call_id or not isinstance(call_id, str):
         raise IncompleteContext("the hook input does not identify the call")
     needle = json.dumps(call_id, ensure_ascii=False).encode()
-    deadline, offset = time.monotonic() + TRANSCRIPT_WAIT, None
+    deadline, offset, mentioned = time.monotonic() + TRANSCRIPT_WAIT, None, False
     while True:
         try:
             with open(path, "rb") as stream:
                 size = stream.seek(0, 2)
-                stream.seek(
-                    max(0, size - TRANSCRIPT_TAIL) if offset is None else max(0, offset - len(needle))
-                )
+                changed = size != offset
+                if changed and not mentioned:  # cheap check first, on what is new
+                    start = size - TRANSCRIPT_TAIL if offset is None else min(offset, size) - len(needle)
+                    stream.seek(max(0, start))
+                    mentioned = needle in stream.read()
                 offset = size
-                if needle in stream.read():  # cheap check; the id can also appear in other records
-                    return claude_transcript(path, call_id, subagent=subagent)
+            if (
+                changed and mentioned
+            ):  # the id can also be in another record, or in a line that is half written
+                return claude_transcript(path, call_id, subagent=subagent)
         except (FileNotFoundError, CallNotWritten):
             pass  # a subagent's file first appears with its first call
         if time.monotonic() >= deadline:
@@ -428,10 +429,14 @@ class ClaudeCode(Host):
             try:
                 started = json.loads((folder / f"agent-{agent}.meta.json").read_text(encoding="utf-8"))
             except FileNotFoundError:  # versions without nested subagents
+                call = None
                 break
             agent, call = started.get("parentAgentId"), started.get("toolUseId")
-        users, before = claude_transcript(path)
-        return users, before + history
+        # The main session goes on while a subagent runs: its actions count up to the call that started the subagent,
+        # the user's messages up to now.
+        before = claude_context(path, call)[1] if call is not None else None
+        users, latest = claude_transcript(path)
+        return users, (latest if before is None else before) + history
 
     def respond(self, decision, reason):
         if decision == "approve":

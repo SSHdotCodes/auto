@@ -204,3 +204,19 @@ def test_medium_pastes_never_push_out_a_short_instruction():
     messages = ["Set up", "Never touch production", *["L" * 490] * 9, "ok go"]
     fitted, _ = fit(request(messages, []), len, 4_000, 0)
     assert "Never touch production" in fitted["user_request"]
+
+
+def test_a_character_limit_never_lets_a_paste_push_out_a_short_instruction():
+    for pastes in (["L" * 479_950], ["L" * 250_000] * 2, ["L" * 100_000] * 5):
+        payload = request(["Fix it", "Never touch production", *pastes, "ok, clean up"], [])
+        fitted, _ = prefit(payload, 1_500_000, user_cap=480_000, max_actions=2048)
+        assert "Never touch production" in fitted["user_request"]
+        assert len("\n\n".join(fitted["user_request"])) <= 480_000
+    edge = request(["x", "y" * 479_998], [])
+    assert fit(edge, len, 1_500_000, 0, user_cap=480_000) == (None, None)
+
+
+def test_other_messages_make_room_for_the_newest_action():
+    newest = {"tool": "bash", "args": {"cmd": "x"}, "result": "r" * 260}
+    fitted, trimmed = fit(request(["f" * 100, "m" * 240, "l" * 400], [newest]), len, 1_000, 0)
+    assert fitted["history"] == [newest] and trimmed["user_messages"] == 1

@@ -38,6 +38,7 @@ def shorten(value, keep_chars):
     return value[:head] + ELISION.format(omitted) + (value[-tail:] if tail else "")
 
 
+NO_LIMIT = 10**15  # characters; an integer, so shares of it can be computed
 MIN_KEEP = 200  # characters worth keeping of a shortened text; less than this is the same as dropping it
 
 
@@ -49,14 +50,15 @@ def cut_to(message, size, allowed, max_chars, cost, separator):
         new_size = cost(shortened) + separator
         if new_size <= allowed:
             return shortened, new_size
-        keep //= 2  # text is not evenly dense, so the cut can cost more than its share
+        # Text is not evenly dense, so the cut can cost more than its share.
+        keep = max(MIN_KEEP, keep // 2) if keep > MIN_KEEP else 0
     return None
 
 
 def cut_action(action, size, allowed, cost, newline):
     """`action` with the middle of its arguments and result cut to cost at most `allowed`, or None if it cannot fit."""
     args, result = text(action.get("args", {})), text(action.get("result", ""))
-    keep = int((len(args) + len(result)) * allowed / max(1, size))
+    keep = max(MIN_KEEP, int((len(args) + len(result)) * allowed / max(1, size)) - len(ELISION))
     while keep >= MIN_KEEP:
         args_keep = max(keep // 2, keep - len(result))
         shortened = {
@@ -66,7 +68,7 @@ def cut_action(action, size, allowed, cost, newline):
         }
         if cost(action_text(shortened)) + newline <= allowed:
             return shortened
-        keep = keep * 3 // 4
+        keep = max(MIN_KEEP, keep * 3 // 4) if keep > MIN_KEEP else 0
     return None
 
 
@@ -137,6 +139,17 @@ def user_messages(payload):
     return [m for m in value if m.strip()] or [""] if isinstance(value, list) else [value]
 
 
+def fair_share(sizes, room):
+    """The largest equal share of `room`, when sizes below it leave what they don't need to the others."""
+    left = room
+    for i, size in enumerate(sorted(sizes)):
+        share = left // (len(sizes) - i)
+        if size > share:
+            return share
+        left -= size
+    return room
+
+
 def select_messages(messages, cost, room, max_chars):
     """Earlier user messages that fit `room`, in their original order, and how many of them were shortened.
 
@@ -145,19 +158,14 @@ def select_messages(messages, cost, room, max_chars):
     follow, newest first, with the middle cut out of any that takes more than its share or an eighth of the room."""
     separator = cost(SEPARATOR)
     sizes = [cost(m) + separator for m in messages]
-    share, left = room, room
-    for i, size in enumerate(sorted(sizes)):
-        share = left // (len(sizes) - i)
-        if size > share:
-            break
-        left -= size
-    else:
-        share = room
-    limit = max(share, room // 8)
+    lengths = [len(m) + len(SEPARATOR) for m in messages]
+    share, char_share = fair_share(sizes, room), fair_share(lengths, max_chars)
+    limit, char_limit = max(share, room // 8), max(char_share, max_chars // 8)
+    long = [size > share or length > char_share for size, length in zip(sizes, lengths)]
     chosen, shortened, used, chars = {}, 0, 0, 0
-    for i in sorted(reversed(range(len(messages))), key=lambda i: sizes[i] > share):
+    for i in sorted(reversed(range(len(messages))), key=lambda i: long[i]):
         message, size = messages[i], sizes[i]
-        allowed, free_chars = min(limit, room - used), max_chars - chars - len(SEPARATOR)
+        allowed, free_chars = min(limit, room - used), min(char_limit, max_chars - chars) - len(SEPARATOR)
         if size > limit or len(message) > free_chars:
             cut = cut_to(message, size, allowed, free_chars, cost, separator)
             if cut is None:
@@ -192,7 +200,7 @@ def fit(payload, cost, budget, base, user_cap=None, max_actions=None):
             costs[i] = cost(action_text(actions[i])) + newline
         return costs[i]
 
-    max_chars = math.inf if user_cap is None else user_cap - user_chars
+    max_chars = NO_LIMIT if user_cap is None else user_cap - user_chars
     shortened = elided = False
     if first:
         size = cost(first[0]) + sep
@@ -201,8 +209,8 @@ def fit(payload, cost, budget, base, user_cap=None, max_actions=None):
             cut = cut_to(first[0], size, room // 4, max_chars // 2, cost, sep)
             if cut:
                 first, size, shortened = [cut[0]], cut[1], True
-            elif size > room or len(first[0]) + len(SEPARATOR) > max_chars:
-                return None, None
+        if size > room or len(first[0]) + len(SEPARATOR) > max_chars:
+            return None, None
         room -= size
         max_chars -= len(first[0]) + len(SEPARATOR)
     # Newest actions first, up to half the room: recent provenance (what the agent just read) matters most.
@@ -212,15 +220,20 @@ def fit(payload, cost, budget, base, user_cap=None, max_actions=None):
             break
         reserved += action_cost(i)
     kept_middle, cut_messages, used = select_messages(middle, cost, room - reserved, max_chars)
-    history_room = room - used
-    if actions and action_cost(len(actions) - 1) > history_room:
+    if actions and action_cost(len(actions) - 1) > room - used:
         # The newest action is what the agent is reacting to, so it is never left out. If it is too long (say, a huge
-        # file read), its middle is.
-        newest = cut_action(actions[-1], action_cost(len(actions) - 1), history_room, cost, newline)
+        # file read), its middle is; if even that does not fit, the other messages make room.
+        size = action_cost(len(actions) - 1)
+        newest = cut_action(actions[-1], size, room - used, cost, newline)
+        if newest is None:
+            kept_middle, cut_messages, used = select_messages(middle, cost, room - min(size, room), max_chars)
+            newest = actions[-1] if size <= room else cut_action(actions[-1], size, room, cost, newline)
         if newest is None:
             return None, None
-        actions[-1], elided = newest, True
+        elided = newest is not actions[-1]
+        actions[-1] = newest
         del costs[len(actions) - 1]
+    history_room = room - used
     kept = select_history(actions, action_cost, history_room, max_actions, payload.get("call"))
     fitted = {
         **payload,
@@ -295,5 +308,5 @@ def describe(trimmed):
     if trimmed.get("elided_first_message"):
         parts.append("the middle of the first user message")
     if trimmed.get("elided_result"):
-        parts.append("the middle of the latest tool output")
+        parts.append("the middle of the latest action")
     return "; context fitted, omitted " + ", ".join(parts) if parts else ""

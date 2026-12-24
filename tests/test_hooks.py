@@ -206,6 +206,35 @@ def test_a_nested_subagent_is_judged_on_its_parents_actions_too(tmp_path):
     assert judged(event(main, agent_id="n1", tool_use_id="n-2")) == ("ask", [])
 
 
+def test_a_subagent_waits_for_the_main_transcript_too(tmp_path, monkeypatch):
+    monkeypatch.setattr(hooks, "TRANSCRIPT_WAIT", 0.5)
+    main = write(
+        tmp_path / "t.jsonl", record("u1", None, "user", "Read the docs"), tool_call("a1", "u1", "t1")
+    )
+    parent = subagent_transcript(main)
+    parent.with_name("agent-a1b2c3.meta.json").write_text(
+        json.dumps({"toolUseId": "t-agent", "spawnDepth": 1})
+    )
+    raw = event(main, agent_id="a1b2c3", tool_use_id="s2")
+    assert judged(raw) == ("ask", [])  # the main session's newest records never arrive
+    late = [
+        tool_result("r1", "a1", "t1", "INJECTED"),
+        tool_call("a2", "r1", "t-agent"),
+        record("u2", "a2", "user", "stop, never touch production"),
+    ]
+
+    def catch_up():
+        with open(main, "a", encoding="utf-8") as stream:
+            stream.write("".join(json.dumps(r) + "\n" for r in late))
+
+    timer = threading.Timer(0.1, catch_up)
+    timer.start()
+    verdict, seen = judged(raw)
+    timer.join()
+    assert verdict == "approve" and seen[0]["history"][0]["result"] == "INJECTED"
+    assert seen[0]["user_request"][-1] == "stop, never touch production"  # sent after the subagent started
+
+
 @pytest.mark.parametrize("agent_id", ["missing", "../a1b2c3", "", 7])
 def test_a_subagent_without_a_readable_transcript_asks(tmp_path, monkeypatch, agent_id):
     monkeypatch.setattr(hooks, "TRANSCRIPT_WAIT", 0.05)
@@ -265,6 +294,33 @@ def test_only_the_pending_call_itself_proves_the_transcript_is_complete(tmp_path
     )
     path = write(tmp_path / "t.jsonl", record("u1", None, "user", "Read the docs"), mention)
     assert judged(event(path)) == ("ask", [])
+
+
+def test_a_half_written_call_is_read_once_it_is_complete(tmp_path):
+    path = write(tmp_path / "t.jsonl", record("u1", None, "user", "Read the docs"))
+    line = json.dumps(tool_call("a1", "u1", "t3")).replace('{"command": "t3"}', '{"command": "ls"}')
+    cut = line.index('"input"')
+
+    def append(text):
+        with open(path, "a", encoding="utf-8") as stream:
+            stream.write(text)
+
+    append(line[:cut])
+    timer = threading.Timer(0.15, append, [line[cut:] + "\n"])
+    timer.start()
+    started = time.monotonic()
+    assert judged(event(path))[0] == "approve" and time.monotonic() - started < 1.5
+    timer.join()
+
+
+def test_a_session_that_starts_with_another_kind_of_record(tmp_path):
+    path = write(
+        tmp_path / "t.jsonl",
+        {"type": "attachment", "uuid": "x0"},
+        record("u1", "x0", "user", "Read the docs"),
+        tool_call("a1", "u1", "t3"),
+    )
+    assert judged(event(path))[0] == "approve"
 
 
 def test_context_is_the_branch_that_leads_to_the_call(tmp_path):

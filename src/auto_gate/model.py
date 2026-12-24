@@ -254,8 +254,8 @@ class Classifier:
                 return Decision(
                     decision="review",
                     tokens=count,
-                    reason=f"The proposed call and latest user message exceed the {self.fit_budget}-token "
-                    "context budget",
+                    reason="The proposed call, the user's first and latest messages and the newest action exceed "
+                    f"the {self.fit_budget}-token context budget",
                 )
             count = ids.shape[-1]
         if count > self.settings.max_tokens:
