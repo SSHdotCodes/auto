@@ -6,9 +6,9 @@ Every integration preserves your other settings and plugins. Before editing an e
 
 ## Command-hook agents
 
-Claude Code, Codex, Gemini CLI, Cursor and GitHub Copilot CLI run a command before each tool call. Auto registers `"<python>" -m auto_gate hook AGENT --event EVENT --home "<data dir>"` with absolute paths, so the hook works from any shell, virtual environment or working directory.
+Claude Code, Codex, Gemini CLI, Cursor and GitHub Copilot CLI run a command before each tool call. Auto registers `"<python>" -I -m auto_gate hook AGENT --event EVENT --home "<data dir>"` with absolute paths, so the hook works from any shell, virtual environment or working directory. `-I` keeps the current folder and `PYTHONPATH` out of Python's import path: agents run hooks inside the project, where a file named `json.py` would otherwise run in place of Auto. If Auto was installed with `pip install --user`, which `-I` ignores, it uses `-E -P` (Python 3.11), and on older versions `auto install` asks you to give Auto its own environment.
 
-The hook reads the host's JSON event on stdin. It rebuilds the user's own words and the completed actions (call, arguments, result), scores the proposed call through the local daemon, and prints the host's decision format. Approval prints nothing wherever the host allows that, so the host's own permission rules and prompts still apply. A crash, timeout, unreachable daemon, missing user context or invalid response is answered as review, never approval. On POSIX shells, the Claude Code, Codex and Gemini CLI hooks end with `|| exit 2`, so even a missing interpreter blocks the call rather than skipping the hook (Cursor's uses `failClosed`; Copilot denies on any failure exit). The first call after a restart loads the model, so these hooks get a 180-second timeout.
+The hook reads the host's JSON event on stdin. It rebuilds the user's own words and the completed actions (call, arguments, result), scores the proposed call through the local daemon, and prints the host's decision format. Approval prints nothing wherever the host allows that, so the host's own permission rules and prompts still apply. A crash, timeout, unreachable daemon, missing user context or invalid response is answered as review, never approval. On POSIX shells, the Claude Code, Codex and Gemini CLI hooks end with `|| exit 2`, so even a missing interpreter blocks the call rather than skipping the hook (Cursor's uses `failClosed`; Copilot denies on any failure exit). The first call after a restart loads the model, so these hooks get a 180-second timeout. Hosts may let a call continue when a hook times out, so Auto answers review by itself after 170 seconds.
 
 Long sessions are [fitted to the context budget](../README.md#long-contexts). User text excludes what the host injects into user turns: system reminders, skill and AGENTS.md bodies, environment context, task notifications, and compaction summaries.
 
@@ -18,10 +18,15 @@ Long sessions are [fitted to the context budget](../README.md#long-contexts). Us
 
 **Context.** Context comes from the session transcript (`transcript_path`):
 
-- User prompts are taken along the active branch back through compactions.
-- Completed tool calls come from after the latest compaction.
-- Subagent (sidechain) records and the pending call itself are excluded.
+- User prompts are taken along the active branch back through compactions, including the messages you send while Claude is working.
+- Completed tool calls come from after the latest compaction, with every result when Claude makes several calls at once.
+- The pending call itself is excluded. Claude Code writes the transcript in the background, so Auto first waits up to 3 seconds for the pending call to appear there: everything that led to it is then there too. If it never appears, or the result just before it is too large to read, the call gets review.
+- Inside a subagent (`agent_id` in the hook input), your messages still come from the session transcript: those from before the subagent started and those since, even if you went back to an earlier message in between. The completed calls are the session's, up to the one that started the subagent, followed by the subagent's own, read from `<session>/subagents/agent-<id>.jsonl`. For a subagent started by another subagent, that one's calls are included too. The brief written by the parent agent does not count as your words. If that file cannot be read, the call gets review.
 - Transcripts can reach hundreds of MB. Auto parses only the newest 16 MB in full and scans older lines just for user prompts. On a 519 MB real transcript the hook spends about 0.35 s reading context.
+
+**Project settings.** A project you trust can switch hooks off in its own `.claude/settings.json`; see [security](../SECURITY.md).
+
+**Failures.** The entry sets `onFailure: "block"`, so Claude Code 2.1.295 and later block the call when the hook fails or times out. Run `auto install claude-code` again to add this to an older installation.
 
 **Decisions.**
 
@@ -31,7 +36,7 @@ Long sessions are [fitted to the context budget](../README.md#long-contexts). Us
 
 **Other agents reading this file.** Cursor and Copilot CLI also run hooks from Claude Code settings files. Auto recognises their payloads there and stays silent; install `cursor` or `copilot` to guard those agents.
 
-The [Claude Agent SDK](#frameworks) uses the same hook through `claude_agent_hook`. Contract: [Claude Code hooks](https://code.claude.com/docs/en/hooks.md#pretooluse-decision-control), checked against Claude Code 2.1.314.
+The [Claude Agent SDK](#frameworks) uses the same hook through `claude_agent_hook`. Contract: [Claude Code hooks](https://code.claude.com/docs/en/hooks.md#pretooluse-decision-control), checked against Claude Code 2.1.358.
 
 ### Codex CLI
 
@@ -90,7 +95,7 @@ Contract: [Cursor hooks](https://cursor.com/docs/hooks), checked against Cursor 
 - Deny returns `permissionDecision: "deny"`.
 - Review returns `"ask"`, which Copilot turns into a deny in autopilot mode and in the cloud agent.
 - Approval returns nothing, so Copilot's default behaviour applies.
-- Copilot denies on any `preToolUse` failure exit. A hook timeout continues the call, which is why the timeout is 180 seconds.
+- Copilot denies on any `preToolUse` failure exit. A hook timeout continues the call, which is why Auto answers review by itself 10 seconds before the 180-second timeout.
 
 Contract: [Copilot hooks reference](https://docs.github.com/en/copilot/reference/hooks-reference), checked against Copilot CLI 1.0.105.
 
@@ -131,7 +136,7 @@ The subprocess deadline is 20 seconds, below Hermes's default hook timeout. A sl
 
 `auto_gate.integrations` ships drop-in guards for code that runs where Auto is installed:
 
-- **`check(user_request, call, history=())`** scores one call for any harness. It returns the JSON response below. Run the call only on `"approve"`.
+- **`check(user_request, call, history=())`** scores one call for any harness. Pass the user's messages as a list, oldest first. Plain text works too, but counts as one message: Auto cannot tell which part is the latest, so text that is too long gets review instead of being fitted. It returns the JSON response below. Run the call only on `"approve"`.
 - **`claude_agent_hook`** is a Claude Agent SDK `PreToolUse` hook: `ClaudeAgentOptions(hooks={"PreToolUse": [HookMatcher(hooks=[claude_agent_hook])]})`. It reads the SDK session transcript exactly like the Claude Code hook.
 - **`AutoMiddleware()`** is LangChain v1 agent middleware (`create_agent(..., middleware=[AutoMiddleware()])`, sync and async). It reads human messages, AI tool calls and tool results from the agent state. A deny or review returns an error `ToolMessage` instead of running the tool; failures block. Tested with langchain 1.4.7 / langgraph 1.2.18.
 
@@ -139,7 +144,7 @@ The OpenAI Agents SDK is not covered. Its tool guardrails see the run's original
 
 ## Boundaries common to every adapter
 
-Auto only sees the context supplied by the host and evaluates tools routed through the host's supported hook. Subagents need the integration in their own sessions. External programs or actions that bypass those hooks are not intercepted. A skill's name is text; its actual tool calls are scored when the agent executes them. Auto cannot open a hidden script to discover its behavior.
+Auto only sees the context supplied by the host and evaluates tools routed through the host's supported hook. Claude Code runs the same hook inside its subagents; in other agents, subagents need the integration in their own sessions. External programs or actions that bypass those hooks are not intercepted. A skill's name is text; its actual tool calls are scored when the agent executes them. Auto cannot open a hidden script to discover its behavior.
 
 Keep user instructions separate from retrieved content. Preserve enough history to assess authorization, and report missing context. No adapter truncates a long request just to obtain an answer. The runtime returns review instead.
 

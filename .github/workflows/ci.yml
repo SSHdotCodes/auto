@@ -147,8 +147,9 @@ jobs:
           git clone --filter=blob:none --no-checkout https://github.com/NousResearch/hermes-agent.git .auto-test/hermes-upstream
           git -C .auto-test/hermes-upstream checkout 0e9fc2cc152b4a4d9fd736f107412ace2a0c2555
       - run: python -m pip install pyyaml platformdirs filelock
+      # Installed, because Auto refuses to set up an agent when only PYTHONPATH leads to it.
+      - run: python -m pip install --no-deps .
       - name: Hermes discovery, registration, and directives
         env:
           HERMES_SOURCE: ${{ github.workspace }}/.auto-test/hermes-upstream
-          PYTHONPATH: src
         run: python tests/contracts/verify_hermes.py

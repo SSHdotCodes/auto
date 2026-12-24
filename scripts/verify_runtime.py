@@ -14,7 +14,15 @@ from auto_gate.install import AGENTS, uninstall_agent
 def claude_event(root, request, command):
     transcript = root / "claude transcript ü.jsonl"
     user = {"type": "user", "uuid": "u1", "parentUuid": None, "message": {"role": "user", "content": request}}
-    transcript.write_text(json.dumps(user, ensure_ascii=False) + "\n", encoding="utf-8")
+    call = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": command}}
+    pending = {
+        "type": "assistant",
+        "uuid": "a1",
+        "parentUuid": "u1",
+        "message": {"role": "assistant", "content": [call]},
+    }
+    lines = [json.dumps(line, ensure_ascii=False, separators=(",", ":")) for line in (user, pending)]
+    transcript.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return {
         "hook_event_name": "PreToolUse",
         "transcript_path": str(transcript),

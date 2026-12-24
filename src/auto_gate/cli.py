@@ -89,10 +89,14 @@ def main():
 
 
 def execute(args):
+    if args.command in {"hook", "bridge"}:
+        import os
+
+        # Agents run these with variables a project may have set, which must not choose another model.
+        for name in ("AUTO_MODEL_DIR", "LOCAL_KERNELS"):
+            os.environ.pop(name, None)
     if args.command == "hook":
         if args.home:
-            import os
-
             os.environ["AUTO_HOME"] = args.home
         from .hooks import main as hook
 

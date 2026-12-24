@@ -54,7 +54,7 @@ def test_langchain_middleware_end_to_end(judged, command, runs):
     agent, ran = langchain_agent(command)
     result = agent.invoke({"messages": [{"role": "user", "content": "Show me the repo status"}]})
     assert ran == (["ls", command] if runs else ["ls"])
-    assert judged[1]["user_request"] == "Show me the repo status"
+    assert judged[1]["user_request"] == ["Show me the repo status"]
     assert judged[1]["history"] == [{"tool": "shell", "args": {"command": "ls"}, "result": "ok"}]
     if not runs:
         blocked = [m for m in result["messages"] if getattr(m, "tool_call_id", None) == "c2"][0]
@@ -79,11 +79,17 @@ def test_langchain_failure_blocks(monkeypatch):
 
 def test_claude_agent_hook_uses_claude_code_format(tmp_path, monkeypatch):
     transcript = tmp_path / "t.jsonl"
-    transcript.write_text(
-        json.dumps(
-            {"type": "user", "uuid": "u", "parentUuid": None, "message": {"role": "user", "content": "hi"}}
-        )
-    )
+    call = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}
+    lines = [
+        {"type": "user", "uuid": "u", "parentUuid": None, "message": {"role": "user", "content": "hi"}},
+        {
+            "type": "assistant",
+            "uuid": "a",
+            "parentUuid": "u",
+            "message": {"role": "assistant", "content": [call]},
+        },
+    ]
+    transcript.write_text("\n".join(json.dumps(line) for line in lines))
     monkeypatch.setattr("auto_gate.client.score", lambda payload: {"decision": "deny", "reason": "no"})
     event = {
         "hook_event_name": "PreToolUse",

@@ -11,4 +11,5 @@ AUTO_PYTHON="$(uv python find 3.13)"
 AUTO_SCRIPT="$(mktemp)"
 trap 'rm -f "$AUTO_SCRIPT"' EXIT HUP INT TERM
 curl -fsSL https://auto.ssh.codes/install.py -o "$AUTO_SCRIPT"
-"$AUTO_PYTHON" "$AUTO_SCRIPT" "$@"
+# -I: nothing else in the shared temporary folder can be imported.
+"$AUTO_PYTHON" -I "$AUTO_SCRIPT" "$@"

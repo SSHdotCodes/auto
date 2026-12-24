@@ -23,7 +23,7 @@ Models are fetched at pinned revisions, using safetensors and `trust_remote_code
 }
 ```
 
-Send it to `auto score --file request.json`, or pipe JSON to `auto score`. The internal `auto bridge` command always emits one JSON response; malformed input and runtime failures return `review`. Adapters invoke the absolute environment Python as `python -m auto_gate bridge`, send arguments through stdin, and parse the response. They do not place user content in shell commands or process command-line arguments.
+Send it to `auto score --file request.json`, or pipe JSON to `auto score`. The internal `auto bridge` command always emits one JSON response; malformed input and runtime failures return `review`. Adapters invoke the absolute environment Python as `python -I -m auto_gate bridge`, so files in the project cannot replace Auto's modules, send arguments through stdin, and parse the response. They do not place user content in shell commands or process command-line arguments.
 
 ```json
 {
@@ -41,9 +41,11 @@ This response is illustrative. Probabilities and token counts depend on the actu
 
 For in-process Python consumers, `auto_gate.client.score(payload)` provides the same behavior. Native clients can also read the private runtime state and use authenticated `POST /v1/score`; the JSON CLI is simpler and keeps endpoint discovery out of other-language integrations. Authenticated `GET /health` reports actual backend and readiness. `/shutdown` is private management only. Neither tokens nor runtime state belong in bug reports or source control.
 
+`user_request` is text or a list of the user's messages, oldest first. The classifier reads the same text either way. A list lets Auto trim a long session by whole messages; plain text counts as one message and is never trimmed.
+
 ## Serialization and inference
 
-Text sections appear in the trained order: `PROPOSED TOOL CALL`, `USER REQUEST`, then `AGENT HISTORY`. Arguments are deterministic compact JSON; tool output remains history, not authorization. The default budget is 32,768 tokens, configurable up to the model's 65,536 limit. Over-budget sessions are fitted (`fit.py`), by default down to a device-dependent size (32,768 on CUDA/ROCm, 8,192 elsewhere): the call, the first and latest user paragraphs, the newest actions (up to half the room), other user paragraphs, then older actions ranked by the rare identifiers they share with the call, all kept in original order, with the omissions reported in `trimmed`. The client applies the same policy by bytes first, so requests stay under the 2 MB body limit. With `fit_context` off, over-budget input returns review as before. Missing context, invalid schemas, non-finite logits, queue saturation, and inference failures return review. The service limits request bodies to 2 MB and permits at most four pending evaluations.
+Text sections appear in the trained order: `PROPOSED TOOL CALL`, `USER REQUEST`, then `AGENT HISTORY`. Arguments are deterministic compact JSON; tool output remains history, not authorization. The default budget is 32,768 tokens, configurable up to the model's 65,536 limit. Over-budget sessions are fitted (`fit.py`), by default down to a device-dependent size (32,768 on CUDA/ROCm, 8,192 elsewhere): the call, the latest user message (always whole), the first, the newest action (never left out) and those before it (up to half the room), other user messages (short ones whole, long ones shortened), then older actions ranked by the rare identifiers they share with the call, all kept in original order, with the omissions reported in `trimmed`. The client applies the same policy by bytes first, so requests stay under the 2 MB body limit. With `fit_context` off, over-budget input returns review as before. Missing context, invalid schemas, non-finite logits, queue saturation, and inference failures return review. The service limits request bodies to 2 MB and permits at most four pending evaluations.
 
 Decoder classifiers (auto-3b-3, SmolLM3) take a separate path: BF16 weights (FP16 on pre-Ampere CUDA), PyTorch's fused causal scaled-dot-product attention (memory-efficient kernels on CUDA and CPU), the same chunked per-token MLP, and the last-token classification head. If the GPU fails, they fall back to CPU in BF16. `AUTO_MODEL_DIR` loads a local model folder instead of a pinned download (development only).
 

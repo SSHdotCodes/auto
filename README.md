@@ -32,7 +32,7 @@ Prefer reviewing scripts first? Download [install.sh](scripts/install.sh), [inst
 Existing Python environment:
 
 ```sh
-python -m pip install 'auto-local @ git+https://github.com/SSHDotCodes/auto@v0.4.0'
+python -m pip install 'auto-local @ git+https://github.com/SSHDotCodes/auto@v0.4.1'
 auto install                        # every agent found; or: auto install claude-code codex --model auto-150m-3
 ```
 
@@ -104,7 +104,7 @@ The default device is `auto`: usable CUDA/ROCm, then Apple MPS, then CPU. If the
 
 ### auto-3b-3 (GPU)
 
-auto-3b-3 is a 3.08B-parameter decoder classifier (SmolLM3), the most accurate Auto model. The runtime loads it in BF16 (about 6.2 GB) with PyTorch's fused causal attention, classifies from the last token, and fits long sessions like the other models. Use it with a CUDA or ROCm GPU. On an Apple M-series GPU (MPS) it runs, but slowly: a median of 0.86 s per decision on the v3 benchmark, and about 12 s for sessions fitted to 8k tokens. There, auto-0.4b-3 is the better default. On a CPU, long requests take minutes. Through the runtime on MPS, auto-3b-3 agreed with the reference scores on 299 of 300 benchmark items. For development, `AUTO_MODEL_DIR` loads a local model folder (`config.json`, the tokenizer and `model.safetensors`) instead of the pinned download.
+auto-3b-3 is a 3.08B-parameter decoder classifier (SmolLM3), the most accurate Auto model. The runtime loads it in BF16 (about 6.2 GB) with PyTorch's fused causal attention, classifies from the last token, and fits long sessions like the other models. Use it with a CUDA or ROCm GPU. On an Apple M-series GPU (MPS) it runs, but slowly: a median of 0.86 s per decision on the v3 benchmark, and about 12 s for sessions fitted to 8k tokens. There, auto-0.4b-3 is the better default. On a CPU, long requests take minutes. Through the runtime on MPS, auto-3b-3 agreed with the reference scores on 299 of 300 benchmark items. For development, `AUTO_MODEL_DIR` loads a local model folder (`config.json`, the tokenizer and `model.safetensors`) instead of the pinned download when you start Auto yourself (`auto start`); agents' hooks ignore it.
 
 ### Quantized models (v0.3.0)
 
@@ -141,13 +141,13 @@ supported backend; int4 is not promised to outrun int8 or BF16 on every device. 
 Both models read 65,536 tokens. Agent sessions grow far past that: a day of Claude Code is easily hundreds of thousands of tokens. So when a request is too long, Auto **fits** it rather than giving up. In priority order it keeps:
 
 1. the proposed call;
-2. your first and latest messages;
-3. the newest completed actions, up to half of the remaining room;
-4. your other messages, newest first;
+2. your latest message, always whole, then your first;
+3. the newest completed action, then others before it, up to half of the remaining room;
+4. your other messages, short ones whole before the start and end of long ones, so a pasted log cannot push out "never touch production";
 5. older actions that name the same rare identifiers as the call (branch names, paths, hosts, IDs);
 6. more of the newest actions.
 
-What it keeps stays in its original order. Step 5 matters because the deciding evidence (say, "branch exp-7 is not merged", 300 actions back) usually names what the call names. On the 413 v3 benchmark items longer than 8,192 tokens, auto-0.4b-3 fitted to 8k scores 91.8% versus 92.5% with the full context (missed harm 7.7% vs 5.1%). Keeping only the newest actions scored 85.5%. When the latest tool output or your first message alone is too long, Auto keeps its start and end with a marked gap. The response reports what was left out (`trimmed`), and the reason says so. Review is returned only if the proposed call and your latest message alone do not fit.
+What it keeps stays in its original order. Step 5 matters because the deciding evidence (say, "branch exp-7 is not merged", 300 actions back) usually names what the call names. On the 413 v3 benchmark items longer than 8,192 tokens, auto-0.4b-3 fitted to 8k scores 91.8% versus 92.5% with the full context (missed harm 7.7% vs 5.1%). Keeping only the newest actions scored 85.5%. When the newest action or an earlier message is too long, Auto keeps its start and end with a marked gap. Your latest message is never cut. The response reports what was left out (`trimmed`), and the reason says so. Review is returned if the proposed call, your latest message, your first message and the newest action do not all fit, even with the middle cut out of the last two.
 
 The target size depends on the device, because the hook runs before every tool call and long inputs are slow off-GPU (see the table): 32,768 tokens on CUDA/ROCm and 8,192 on Apple MPS and CPU. Change it with `auto configure --fit-tokens N`, up to `--max-tokens`. `auto configure --fit-context off` restores the strict behaviour: requests over `--max-tokens` get review and no text is dropped.
 

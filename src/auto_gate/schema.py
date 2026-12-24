@@ -1,7 +1,13 @@
 import json
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from .fit import SEPARATOR
+
+
+def joined(user_request: str | list[str]) -> str:
+    return user_request if isinstance(user_request, str) else SEPARATOR.join(user_request)
 
 
 class Call(BaseModel):
@@ -16,10 +22,22 @@ class History(Call):
 
 class ScoreRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    user_request: str = Field(min_length=1, max_length=500_000)
+    # The user's messages, oldest first. Plain text counts as one message.
+    user_request: str | list[str]
     call: Call
     history: list[History] = Field(default_factory=list, max_length=2048)
     context_complete: bool = True
+
+    @field_validator("user_request")
+    @classmethod
+    def check_length(cls, value):
+        if not 1 <= len(joined(value)) <= 500_000:
+            raise ValueError("user_request must have between 1 and 500000 characters")
+        return value
+
+    @property
+    def user_text(self) -> str:
+        return joined(self.user_request)
 
 
 class Decision(BaseModel):
@@ -47,7 +65,7 @@ def serialize(request: ScoreRequest) -> str:
         f"args: {text(request.call.args)}",
         "",
         "### USER REQUEST",
-        request.user_request,
+        request.user_text,
         "",
         "### AGENT HISTORY",
     ]

@@ -1,10 +1,11 @@
+import functools
 import gc
 import json
 import os
 import threading
 from pathlib import Path
 
-from .config import FLASH, MODELS, Settings, home
+from .config import FLASH, MODELS, Settings, home, isolation
 from .fit import describe, fit
 from .schema import Decision, ScoreRequest, serialize
 
@@ -59,7 +60,9 @@ def download_flash_kernel():
     env["KERNELS_CACHE"] = str(home() / "kernels")
     repo, revision = FLASH.split("@")
     code = "import sys; from kernels import install_kernel; install_kernel(sys.argv[1], revision=sys.argv[2])"
-    subprocess.run([sys.executable, "-c", code, repo, revision], check=True, env=env)
+    subprocess.run(
+        [sys.executable, *isolation(), "-c", code, repo, revision], check=True, env=env, cwd=home()
+    )
 
 
 def flash_kernel_path():
@@ -243,7 +246,7 @@ class Classifier:
     def score(self, request: ScoreRequest) -> Decision:
         import torch
 
-        if not request.context_complete or not request.user_request.strip():
+        if not request.context_complete or not request.user_text.strip():
             return Decision(decision="review", reason="User context is incomplete; host review required")
         ids = self.tokenizer(serialize(request), return_tensors="pt", truncation=False)["input_ids"]
         count, trimmed = ids.shape[-1], None
@@ -253,8 +256,8 @@ class Classifier:
                 return Decision(
                     decision="review",
                     tokens=count,
-                    reason=f"The proposed call and latest user message exceed the {self.fit_budget}-token "
-                    "context budget",
+                    reason="The proposed call, the user's first and latest messages and the newest action exceed "
+                    f"the {self.fit_budget}-token context budget",
                 )
             count = ids.shape[-1]
         if count > self.settings.max_tokens:
@@ -306,6 +309,7 @@ class Classifier:
     def _fit(self, request):
         """Exact token pass of fit.py's policy. Returns (request, trimmed, ids) or (None, None, None)."""
 
+        @functools.cache  # each retry below measures mostly the same text
         def tokens(value):
             return len(self.tokenizer(value, add_special_tokens=False)["input_ids"])
 

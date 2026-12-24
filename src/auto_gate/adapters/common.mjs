@@ -17,12 +17,16 @@ export function judgeWith(config) {
           decision: "review",
           reason: "Auto unavailable; review required",
         });
-      const child = spawn(config.python, ["-m", "auto_gate", "bridge"], {
-        env: { ...process.env, AUTO_HOME: config.autoHome },
-        windowsHide: true,
-        stdio: ["pipe", "pipe", "pipe"],
-        shell: false,
-      });
+      const child = spawn(
+        config.python,
+        [...(config.flags ?? ["-I"]), "-m", "auto_gate", "bridge"],
+        {
+          env: { ...process.env, AUTO_HOME: config.autoHome },
+          windowsHide: true,
+          stdio: ["pipe", "pipe", "pipe"],
+          shell: false,
+        },
+      );
       let output = "";
       const timer = setTimeout(() => {
         child.kill();
@@ -84,7 +88,7 @@ export function piContext(entries) {
     }
   }
   return {
-    user_request: users.join("\n\n"),
+    user_request: users,
     history,
     context_complete: users.length > 0,
   };
@@ -112,7 +116,7 @@ export function openCodeContext(messages) {
     }
   }
   return {
-    user_request: users.join("\n\n"),
+    user_request: users,
     history,
     context_complete: users.length > 0,
   };

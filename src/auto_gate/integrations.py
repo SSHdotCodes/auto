@@ -21,6 +21,8 @@ from .hooks import blocks_text, user_text
 
 def check(user_request, call, history=(), context_complete=True):
     """Score one proposed call. `call` is {"tool", "args"}; `history` holds completed {"tool", "args", "result"}.
+    `user_request` is the user's text, or better a list of their messages, oldest first: long sessions are trimmed
+    by whole messages, so plain text that does not fit gets review.
 
     Returns {"decision": "approve" | "deny" | "review", "reason", "p_deny", ...}. Treat anything but "approve" as
     "do not run without a human": every failure is "review", never "approve".
@@ -41,7 +43,9 @@ async def claude_agent_hook(input_data, tool_use_id=None, context=None):
     """Claude Agent SDK PreToolUse hook. Same transcript and output format as the Claude Code hook."""
     from .hooks import run
 
-    output, _ = await asyncio.to_thread(run, "claude-code", json.dumps(input_data))
+    # Older SDK versions pass the call's id only as an argument.
+    event = {**input_data, "tool_use_id": input_data.get("tool_use_id") or tool_use_id}
+    output, _ = await asyncio.to_thread(run, "claude-code", json.dumps(event))
     return json.loads(output) if output else {}
 
 
@@ -73,7 +77,7 @@ def _langchain_decision(request):
     call = {"tool": request.tool_call.get("name") or "tool", "args": request.tool_call.get("args", {})}
     if not users:
         return {"decision": "review", "reason": "Auto: review required (no user message in the agent state)"}
-    return check("\n\n".join(users), call, history)
+    return check(users, call, history)
 
 
 def _blocked(request, result):

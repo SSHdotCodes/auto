@@ -9,7 +9,7 @@ import time
 import httpx
 from filelock import FileLock
 
-from .config import Settings, home
+from .config import Settings, home, isolation
 
 
 def connection():
@@ -48,7 +48,8 @@ def ensure_server():
             if os.name != "nt":
                 os.chmod(log_path, 0o600)
             process = subprocess.Popen(
-                [sys.executable, "-m", "auto_gate", "serve"],
+                [sys.executable, *isolation(), "-m", "auto_gate", "serve"],
+                cwd=home(),  # not the project the agent is working in
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=log,
